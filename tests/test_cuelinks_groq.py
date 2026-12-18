@@ -442,3 +442,148 @@ class CuelinksCouponTests(unittest.TestCase):
         self.assertEqual(bot._parse_discount_text("Flat ₹150 cashback"),
                          (0, "₹150 CASHBACK"))
         self.assertEqual(bot._parse_discount_text("New arrivals"), (0, ""))
+
+
+NON_SHOPPING_PAYLOAD = {
+    "data": [
+        {  # real bad queue example 2026-12-19: subscription service
+            "id": 21, "title": "Picwish Premium Subscription 50% OFF",
+            "status": "live", "campaign_name": "Picwish",
+            "categories": [{"name": "Software"}],
+            "tracking_url": "https://www.picwish.com/pricing",
+            "percent_off": 50, "end_date": "2026-12-31",
+        },
+        {  # real bad queue example 2026-12-19: hosting
+            "id": 22, "title": "DreamHost Web Hosting 70% OFF",
+            "status": "live", "campaign_name": "DreamHost",
+            "categories": [{"name": "Shopping"}, {"name": "Hosting"}],
+            "tracking_url": "https://www.dreamhost.com/hosting",
+            "percent_off": 70, "end_date": "2026-12-31",
+        },
+        {
+            "id": 23, "title": "Acoustic Guitar 40% OFF", "status": "live",
+            "campaign_name": "Flipkart",
+            "categories": [{"name": "Music"}, {"name": "Instruments"}],
+            "tracking_url": "https://www.flipkart.com/guitar/p/itm23",
+            "original_price": 4999, "discount_price": 2999,
+            "end_date": "2026-12-31",
+        },
+        {
+            "id": 24, "title": "Flat 30% OFF on Fashion", "status": "live",
+            "campaign_name": "Myntra", "category": "Fashion",
+            "tracking_url": "https://www.myntra.com/fashion",
+            "percent_off": 30, "end_date": "2026-12-31",
+        },
+    ],
+}
+
+
+class ShoppingRelevanceTests(unittest.TestCase):
+    def test_parse_blocks_picwish_and_dreamhost(self):
+        stats = {}
+        cands = bot.parse_cuelinks_offers(NON_SHOPPING_PAYLOAD, stats)
+        self.assertEqual([c["title"] for c in cands],
+                         ["Acoustic Guitar 40% OFF",
+                          "Flat 30% OFF on Fashion"])
+        self.assertEqual(stats["not_shopping"], 2)
+        self.assertEqual(stats["kept"], 2)
+        self.assertEqual(cands[0]["category"], "Music, Instruments")
+
+    def test_blocklist_keywords_and_categories(self):
+        for deal in (
+            {"title": "NordVPN 60% OFF", "merchant": "NordVPN"},
+            {"title": "Python Course 80% OFF", "category": "Education"},
+            {"title": "Personal Loan Offer", "merchant": "Bank"},
+            {"title": "Credit Card Cashback", "category": "Finance"},
+            {"title": "Health Insurance Plan", "merchant": "Insurer"},
+            {"title": "Mobile Recharge Offer", "category": "Recharge"},
+            {"title": "Domain Registration Sale", "merchant": "Registrar"},
+            {"title": "Antivirus Software Deal", "category": "Software"},
+        ):
+            self.assertTrue(bot.non_shopping_match(deal), deal)
+            self.assertFalse(bot.is_shopping_relevant(deal), deal)
+        # Word-boundary matching: shopping words block avvavu.
+        self.assertTrue(bot.is_shopping_relevant(
+            {"title": "Wireless Headphones", "merchant": "Flipkart",
+             "category": "Music"}))
+        self.assertTrue(bot.is_shopping_relevant(
+            {"title": "Kitchen Tool Kit", "merchant": "Amazon",
+             "category": "Home"}))
+
+    def test_process_candidates_not_shopping_stage(self):
+        state = bot.empty_state()
+        cands = [
+            {"title": "Picwish Subscription", "price": 299, "mrp": 999,
+             "url": "https://clnk.in/picwish", "merchant": "Picwish",
+             "category": "Software", "source": "cuelinks",
+             "require_discount": True, "percent_off": 70},
+            {"title": "Bluetooth Speaker", "price": 320, "mrp": 999,
+             "url": "https://clnk.in/speaker", "merchant": "Flipkart",
+             "category": "Music", "source": "cuelinks",
+             "require_discount": True, "percent_off": 68},
+        ]
+        with self.assertLogs(bot.log, level="INFO") as logs:
+            report = bot.process_candidates(state, cands, TIMES, NOW)
+        self.assertEqual(report["not_shopping"], 1)
+        self.assertEqual(report["queued"], 1)
+        self.assertEqual(state["queue"][0]["title"], "Bluetooth Speaker")
+        self.assertIn("not_shopping=1", "\n".join(logs.output))
+        self.assertIn("not-shopping 1", bot.format_fetch_report(
+            {**report, "sources": [], "selected": []}))
+
+    def test_ranking_prefers_shopping(self):
+        unknown = {"title": "Mystery Offer", "price": 199, "mrp": 999,
+                   "merchant": "UnknownStore", "category": "",
+                   "percent_off": 80}
+        shopping = {"title": "Wireless Earbuds", "price": 299, "mrp": 999,
+                    "merchant": "Flipkart", "category": "Music",
+                    "percent_off": 70}
+        ranked = bot.rank_candidates([unknown, shopping])
+        self.assertEqual(ranked[0]["title"], "Wireless Earbuds")
+        self.assertGreater(bot.shopping_score(shopping),
+                           bot.shopping_score(unknown))
+
+    def test_purge_queue_removes_only_blocklist(self):
+        state = bot.empty_state()
+        state["queue"] = [
+            {"id": 1, "title": "Picwish Premium Subscription",
+             "merchant": "Picwish", "category": "Software",
+             "url": "https://clnk.in/a"},
+            {"id": 2, "title": "DreamHost Hosting Plan",
+             "merchant": "DreamHost", "category": "Hosting",
+             "url": "https://clnk.in/b"},
+            {"id": 3, "title": "Bluetooth Speaker",
+             "merchant": "Flipkart", "category": "Music",
+             "url": "https://clnk.in/c"},
+            {"id": 4, "title": "Mystery Offer", "merchant": "UnknownStore",
+             "category": "", "url": "https://clnk.in/d"},
+        ]
+        dry = bot.purge_queue(state, dry_run=True)
+        self.assertEqual([d["id"] for d in dry], [1, 2])
+        self.assertEqual(len(state["queue"]), 4)  # dry-run: no mutation
+        removed = bot.purge_queue(state)
+        self.assertEqual([d["id"] for d in removed], [1, 2])
+        self.assertEqual([d["id"] for d in state["queue"]], [3, 4])
+
+    def test_purge_queue_cli(self):
+        import io, os, tempfile
+        from contextlib import redirect_stdout
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            state = bot.empty_state()
+            state["queue"] = [
+                {"id": 1, "title": "DreamHost Web Hosting",
+                 "merchant": "DreamHost", "url": "https://clnk.in/b"},
+                {"id": 2, "title": "Screwdriver Tool Kit",
+                 "merchant": "Amazon", "category": "Tools",
+                 "url": "https://clnk.in/c"},
+            ]
+            path.write_text(json.dumps(state), encoding="utf-8")
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"STATE_FILE": str(path)}), \
+                    redirect_stdout(out):
+                self.assertEqual(bot.main(["purge-queue"]), 0)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual([d["id"] for d in saved["queue"]], [2])
+            self.assertIn("1 non-shopping", out.getvalue())
