@@ -131,7 +131,7 @@ GROQ_OK = json.dumps({"choices": [{"message": {"content": (
     "🚨 LOOT DEAL ALERT 🚨\n\n🔥 Bluetooth Speaker 10W 🔥\n"
     "✨ Room motham sound tho nindipothundi!\n\n💸 MRP: ₹999\n"
     "✅ Ivvala Price: ₹320 matrame! (68% OFF)\n🛒 Flipkart lo available\n\n"
-    "👉 BUY NOW: {BUY_LINK}\n\n⏰ Stock takkuva! Price perigipoye mundu grab cheyandi!\n"
+    "👉 BUY NOW: {BUY_LINK}\n\n⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!\n"
     "👥 Friends ki share cheyandi, vallu kuda save chestharu!\n"
     "#JKDealsTelugu #LootDeal #ad"
 )}}]})
@@ -259,3 +259,31 @@ class GroqFormatTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Cuelinks403Tests(unittest.TestCase):
+    def test_403_error_body_and_scope_hint_no_key(self):
+        import io, urllib.error
+        body = b'{"error": "This API key lacks the \'read:offers\' scope"}'
+        exc = urllib.error.HTTPError("https://x", 403, "Forbidden", {},
+                                     io.BytesIO(body))
+        msg = str(bot._http_error("Cuelinks offers API", exc))
+        self.assertIn("read:offers", msg)
+        self.assertIn("403", msg)
+        self.assertNotIn("test-cuelinks-key", msg)
+
+    def test_key_clean_and_headers(self):
+        self.assertEqual(bot._clean_api_key(' "Token abc123" '), "abc123")
+        h = bot._cuelinks_headers(make_config())
+        self.assertTrue(h["Authorization"].startswith("Token "))
+        self.assertIn("Mozilla", h["User-Agent"])
+
+    def test_channel_id_in_offers_and_convert(self):
+        opener = FakeOpener({"/offers": json.dumps(OFFERS_PAYLOAD),
+                             "/links/convert": convert_body})
+        cfg = make_config(cuelinks_channel_id="343465")
+        bot.fetch_cuelinks_candidates(cfg, opener=opener, now=NOW)
+        offers_req = [r for r in opener.requests if "/offers" in r.full_url][0]
+        self.assertIn("channel_id=343465", offers_req.full_url)
+        conv = [r for r in opener.requests if "/links/convert" in r.full_url][0]
+        self.assertEqual(json.loads(conv.data.decode())["channel_id"], 343465)
