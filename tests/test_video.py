@@ -47,3 +47,55 @@ class VideoTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+from video.make_video import extract_image_urls, scene_images, collect_product_images
+import tempfile, os
+from PIL import Image
+
+HTML = """
+<html><head>
+<meta property="og:image" content="https://cdn.shop.in/p/speaker-og.jpg">
+<meta name="twitter:image" content="https://cdn.shop.in/p/speaker-og.jpg?w=800">
+<script type="application/ld+json">{"@type":"Product","image":["https://cdn.shop.in/p/sp1.jpg","https://cdn.shop.in/p/sp2.jpg"]}</script>
+</head><body>
+<img src="https://cdn.shop.in/logo.png" width="800" height="200">
+<img src="https://cdn.shop.in/p/sp3_50x50.jpg">
+<img srcset="https://cdn.shop.in/p/sp3-400.jpg 400w, https://cdn.shop.in/p/sp3-1200.jpg 1200w" width="900">
+<img data-src="https://cdn.shop.in/p/sp4.jpg" width="900" height="900">
+<img src="https://cdn.shop.in/icon-cart.png">
+<img src="https://cdn.shop.in/p/sp1.jpg?utm_source=x">
+</body></html>"""
+
+class GalleryTests(unittest.TestCase):
+    def test_extract_priority_filter_dedupe(self):
+        urls = extract_image_urls(HTML, "https://shop.in/item")
+        self.assertEqual(urls[:2], ["https://cdn.shop.in/p/sp1.jpg",
+                                    "https://cdn.shop.in/p/sp2.jpg"])
+        self.assertIn("https://cdn.shop.in/p/speaker-og.jpg", urls)
+        self.assertIn("https://cdn.shop.in/p/sp3-1200.jpg", urls)
+        self.assertIn("https://cdn.shop.in/p/sp4.jpg", urls)
+        joined = " ".join(urls)
+        for bad in ("logo", "icon", "50x50", "sp3-400"):
+            self.assertNotIn(bad, joined)
+        self.assertEqual(len(urls), len(set(urls)))
+
+    def test_scene_images_cycle(self):
+        self.assertEqual(scene_images(["a", "b"], 5), ["a", "b", "a", "b", "a"])
+        self.assertEqual(scene_images(["a","b","c","d","e"], 5),
+                         ["a","b","c","d","e"])
+
+    def test_collect_local_dedupe_hash_and_reject_none(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = []
+            for i, c in enumerate([(200, 30, 30), (30, 200, 30)]):
+                fp = os.path.join(td, f"p{i}.jpg")
+                Image.new("RGB", (800, 800), c).save(fp, quality=95)
+                paths.append(fp)
+            deal = {**DEAL, "image_url": "", "destination_url": "",
+                    "image_urls": [paths[0], paths[0], paths[1]]}
+            got = collect_product_images(deal, os.path.join(td, "w"))
+            self.assertEqual(got, paths)
+            with self.assertRaises(ValueError):
+                collect_product_images({**DEAL, "image_url": "",
+                                        "destination_url": ""},
+                                       os.path.join(td, "w2"))
