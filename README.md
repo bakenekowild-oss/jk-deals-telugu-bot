@@ -137,6 +137,15 @@ field lekapothe stock verify ayinattu kaadhu — anduke prathi post lo
 'price/stock change avuthayi, buy chese mundu check cheyandi' ani untundi,
 'Stock takkuva' lanti verify cheyyani claim bot pettadhu (check-before-post rule).
 
+**Cuelinks offers gurinchi nijam:** chala offers coupon-type untayi
+('Flat 40% OFF' lanti title, exact product price/image undavu). Andhuke
+bot: (1) price unna deals ki ₹499 lopu preference, okkati kuda lekapothe
+matrame ₹999 varaku fallback (log lo clear ga vastundi); (2) price leni
+offer ni discount text tho 'offer chudandi' style lo post chestundi —
+fake price eppudu invent cheyyadhu; (3) prathi filter stage counts
+(seen/not-live/no-discount/no-price/over-price/not-affiliated/duplicate)
+log lo vastayi, 0 deals vasthe reason ventane telustundi.
+
 **Step 1 — Cuelinks account + API key (free):**
 1. cuelinks.com lo free publisher account create cheyandi (channel:
    https://t.me/JKDealsTelugu ivvandi).
@@ -281,7 +290,9 @@ Fetch report lo seen / filtered (expired, invalid, affiliate-blocked) /
 duplicates / queued counts vastayi.
 
 Bot automatic ga chesedi:
-- **Price filter:** `MAX_PRICE_INR` (default 499) paina deals queue avvavu.
+- **Price filter:** `MAX_PRICE_INR` (default 499) preference; 499 lopu
+  okkati lekapothe matrame ₹999 varaku fallback. Price leni coupon offers
+  discount text tho queue avuthayi (fake price ledhu).
 - **Expiry guard:** expire ayina feed deals queue avvavu; queue lo unna
   deal expire ayithe post cheyyakunda teesestundi.
 - **Duplicate guard:** okate URL malli add avvadu.

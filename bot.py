@@ -237,19 +237,28 @@ def normalize_url(url):
     )
 
 
-def validate_deal(title, price, mrp, url, image_url=""):
-    """Return a clean deal dict or raise ValueError with a user-facing reason."""
+def validate_deal(title, price, mrp, url, image_url="", allow_no_price=False):
+    """Return a clean deal dict or raise ValueError with a user-facing reason.
+
+    allow_no_price: Cuelinks coupon/offer deals ki exact product price
+    undadu. Appudu price=None ga unchutham, fake price eppudu invent
+    cheyyamu; post lo discount text matrame chupistham.
+    """
     title = " ".join(str(title or "").split())
     if not title:
         raise ValueError("Title empty undakudadu.")
     if len(title) > 200:
         raise ValueError("Title 200 characters lopu undali.")
-    try:
-        price = float(price)
-    except (TypeError, ValueError):
-        raise ValueError("Price number ga ivvandi, example: 299")
-    if price <= 0:
-        raise ValueError("Price 0 kanna ekkuva undali.")
+    if price in (None, "", "-") and allow_no_price:
+        price = None
+        mrp = None  # price lekunda MRP chupinchamu (fake discount vadhu)
+    else:
+        try:
+            price = float(price)
+        except (TypeError, ValueError):
+            raise ValueError("Price number ga ivvandi, example: 299")
+        if price <= 0:
+            raise ValueError("Price 0 kanna ekkuva undali.")
     if mrp in (None, "", "-"):
         mrp_val = None
     else:
@@ -281,7 +290,7 @@ def validate_deal(title, price, mrp, url, image_url=""):
 
 
 def discount_percent(price, mrp):
-    if not mrp or mrp <= price:
+    if not price or not mrp or mrp <= price:
         return 0
     return round((mrp - price) * 100 / mrp)
 
@@ -301,7 +310,8 @@ def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
     """
     if deal.get("message_text"):
         return deal["message_text"]
-    pct = discount_percent(deal["price"], deal.get("mrp"))
+    pct = discount_percent(deal.get("price"), deal.get("mrp")) \
+        or int(deal.get("percent_off") or 0)
     lines = [
         "🚨 <b>LOOT DEAL ALERT</b> 🚨",
         "",
@@ -311,17 +321,31 @@ def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
     lines.append(f"✨ {html.escape(note[:300])}" if note
                  else "✨ Daily use ki super useful deal!")
     lines.append("")
-    if deal.get("mrp") and pct:
-        lines.append(f"💸 MRP: <s>{_money(deal['mrp'])}</s>")
-        lines.append(
-            f"✅ <b>Ivvala Price: {_money(deal['price'])} matrame!</b> ({pct}% OFF)"
-        )
+    if deal.get("price"):
+        if deal.get("mrp") and pct:
+            lines.append(f"💸 MRP: <s>{_money(deal['mrp'])}</s>")
+            lines.append(
+                f"✅ <b>Ivvala Price: {_money(deal['price'])} matrame!</b> ({pct}% OFF)"
+            )
+        elif pct:
+            lines.append(
+                f"✅ <b>Ivvala Price: {_money(deal['price'])} matrame!</b> ({pct}% OFF)"
+            )
+        else:
+            lines.append(f"✅ <b>Ivvala Price: {_money(deal['price'])} matrame!</b>")
     else:
-        lines.append(f"✅ <b>Ivvala Price: {_money(deal['price'])} matrame!</b>")
+        # Offer/coupon deal: exact price teliyadu, invent cheyyamu.
+        offer_text = " ".join(str(deal.get("discount_text") or "").split())
+        if not offer_text and pct:
+            offer_text = f"{pct}% OFF"
+        if offer_text:
+            lines.append(f"🎁 <b>Offer: {html.escape(offer_text)}</b>")
+        lines.append("✅ <b>Exact price link lo chudandi — offer chudandi!</b>")
     merchant = " ".join(str(deal.get("merchant") or "").split())
     if merchant:
         lines.append(f"🛒 {html.escape(merchant)} lo available")
-    as_of_raw = deal.get("price_as_of") or deal.get("fetched_at")
+    as_of_raw = (deal.get("price_as_of") or deal.get("fetched_at")) \
+        if deal.get("price") else None
     if as_of_raw:
         try:
             as_of = datetime.fromisoformat(str(as_of_raw))
@@ -334,7 +358,8 @@ def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
             pass
     lines += [
         "",
-        f"👉 <b>BUY NOW:</b> {html.escape(deal['url'])}",
+        f"👉 <b>{'BUY NOW' if deal.get('price') else 'OFFER CHUDANDI'}:</b> "
+        f"{html.escape(deal['url'])}",
         "",
         "⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!",
         "👥 Friends ki share cheyandi, vallu kuda save chestharu!",
@@ -346,7 +371,8 @@ def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
 
 
 def buy_keyboard(deal):
-    return {"inline_keyboard": [[{"text": "🛒 Buy Now", "url": deal["url"]}]]}
+    label = "🛒 Buy Now" if deal.get("price") else "🎁 Offer Chudandi"
+    return {"inline_keyboard": [[{"text": label, "url": deal["url"]}]]}
 
 
 def parse_add_command(text):
@@ -693,7 +719,8 @@ def append_query_param(url, key, value):
 
 def _clean_candidate(title, price, mrp, url, image_url="", note="",
                      source="", merchant="", expires_at=None, in_stock=True,
-                     category="", require_discount=False):
+                     category="", require_discount=False, percent_off=0,
+                     discount_text="", offer_only=False):
     price_val = parse_money_value(price)
     mrp_val = parse_money_value(mrp)
     if mrp_val is not None and price_val is not None and mrp_val <= price_val:
@@ -715,6 +742,9 @@ def _clean_candidate(title, price, mrp, url, image_url="", note="",
         "in_stock": in_stock,
         "category": " ".join(str(category or "").split()),
         "require_discount": bool(require_discount),
+        "percent_off": int(percent_off or 0),
+        "discount_text": " ".join(str(discount_text or "").split())[:120],
+        "offer_only": bool(offer_only),
     }
 
 
@@ -942,27 +972,47 @@ def fetch_feed_candidates(config, opener=None):
     return candidates
 
 
+def _candidate_discount(cand):
+    return (discount_percent(cand.get("price"), cand.get("mrp"))
+            or int(cand.get("percent_off") or 0))
+
+
 def rank_candidates(candidates):
-    """Best first: highest discount %, then lowest price."""
+    """Best first: highest discount %, priced before offer-only, low price."""
     return sorted(
         candidates,
-        key=lambda c: (-discount_percent(c.get("price") or 0, c.get("mrp")),
+        key=lambda c: (-_candidate_discount(c),
+                       0 if c.get("price") else 1,
                        c.get("price") or 0),
     )
+
+
+# Under-499 preferred; 0 candidates under cap ayithe matrame ee fallback.
+FALLBACK_MAX_PRICE_INR = 999.0
 
 
 def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
                        dry_run=False, limit=5, amazon_tag="", flipkart_id=""):
     """Filter/dedupe/rank candidates and queue the best into IST slots.
 
+    Stage counts report + log lo untayi (seen/expired/out_of_stock/
+    no_discount/no_price/over_price/not_affiliated/duplicate) — 0 deals
+    vasthe ye stage lo anni poyayo ventane telustundi. Secrets log avvavu.
+
+    Price tiers: (1) priced <= max_price_inr (499 preferred),
+    (2) priced <= 999 ONLY if tier-1 empty (clear log/warning),
+    (3) offer-only (exact price ledu, discount text matrame) fills
+    remaining slots. Fake price eppudu invent cheyyamu.
     Returns a report dict. In dry-run the state is not mutated.
     """
     report = {
         "seen": len(candidates), "filtered": 0, "expired": 0,
         "invalid": 0, "duplicates": 0, "queued": 0, "selected": [],
         "affiliate_blocked": 0, "warnings": [],
+        "out_of_stock": 0, "no_discount": 0, "no_price": 0,
+        "over_price": 0, "offer_only": 0, "fallback_over_price": 0,
     }
-    eligible = []
+    tiers = {1: [], 2: [], 3: []}
     for cand in candidates:
         expiry = parse_expiry(cand.get("expires_at"))
         if expiry and expiry <= now:
@@ -970,20 +1020,39 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
             report["filtered"] += 1
             continue
         if cand.get("in_stock") is False:
+            report["out_of_stock"] += 1
             report["filtered"] += 1
             continue
-        if cand.get("require_discount") and not discount_percent(
-                cand.get("price") or 0, cand.get("mrp")):
+        if cand.get("require_discount") and not _candidate_discount(cand) \
+                and not cand.get("discount_text"):
             # Check-before-post: no genuine discount, no post.
+            report["no_discount"] += 1
             report["filtered"] += 1
             continue
         price = cand.get("price")
-        if price is None or price <= 0 or price > max_price_inr:
+        offer_only = bool(cand.get("offer_only")) or price is None
+        if price is not None and price <= 0:
+            report["invalid"] += 1
+            report["filtered"] += 1
+            continue
+        if offer_only:
+            if not (_candidate_discount(cand) or cand.get("discount_text")):
+                report["no_price"] += 1
+                report["filtered"] += 1
+                continue
+            tier = 3
+        elif price <= max_price_inr:
+            tier = 1
+        elif price <= FALLBACK_MAX_PRICE_INR:
+            tier = 2
+        else:
+            report["over_price"] += 1
             report["filtered"] += 1
             continue
         try:
             deal = validate_deal(cand.get("title"), price, cand.get("mrp"),
-                                 cand.get("url"), cand.get("image_url") or "")
+                                 cand.get("url"), cand.get("image_url") or "",
+                                 allow_no_price=offer_only)
         except ValueError:
             report["invalid"] += 1
             report["filtered"] += 1
@@ -994,6 +1063,9 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         deal["expires_at"] = cand.get("expires_at")
         deal["category"] = cand.get("category") or ""
         deal["destination_url"] = cand.get("destination_url") or ""
+        deal["percent_off"] = int(cand.get("percent_off") or 0)
+        deal["discount_text"] = cand.get("discount_text") or ""
+        deal["offer_only"] = offer_only
         deal["fetched_at"] = now.isoformat()
         try:
             deal, warnings = prepare_affiliate_deal(
@@ -1007,18 +1079,40 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
             report["warnings"].append(f"{deal['title']}: {exc}")
             continue
         report["warnings"].extend(warnings)
-        eligible.append(deal)
+        tiers[tier].append(deal)
+
+    eligible = list(tiers[1])
+    if not eligible and tiers[2]:
+        # 499 lopu okka deal kuda ledu: 999 varaku best deals, clear log.
+        eligible = list(tiers[2])
+        report["fallback_over_price"] = len(eligible)
+        msg = (f"₹{int(max_price_inr)} lopu deals levu — fallback ga "
+               f"₹{int(FALLBACK_MAX_PRICE_INR)} varaku deals teesukunnanu "
+               f"({len(eligible)} candidates).")
+        log.warning("%s", msg)
+        report["warnings"].append(msg)
+    elif tiers[2]:
+        report["over_price"] += len(tiers[2])
+        report["filtered"] += len(tiers[2])
+    # Offer-only deals fill remaining slots (exact price ledu ani post
+    # lo clear ga untundi); priced deals ki first preference.
+    eligible.extend(tiers[3])
 
     # Category diversity: best deal of each category first (instruments,
     # gadgets, tools, music, home, fashion...), then the rest by rank.
-    ranked = rank_candidates(eligible)
-    diverse, seen_categories = [], set()
-    for deal in ranked:
-        cat = (deal.get("category") or "").lower()
-        if cat and cat not in seen_categories:
-            seen_categories.add(cat)
-            diverse.append(deal)
-    diverse.extend(d for d in ranked if d not in diverse)
+    # Tier order matram break cheyyamu: priced mundu, offer-only tarvatha.
+    priced = [d for d in eligible if d.get("price")]
+    offers = [d for d in eligible if not d.get("price")]
+    diverse = []
+    for group in (priced, offers):
+        ranked = rank_candidates(group)
+        seen_categories = set()
+        for deal in ranked:
+            cat = (deal.get("category") or "").lower()
+            if cat and cat not in seen_categories:
+                seen_categories.add(cat)
+                diverse.append(deal)
+        diverse.extend(d for d in ranked if d not in diverse)
     seen_urls = set()
     for deal in diverse:
         norm = normalize_url(deal["url"])
@@ -1029,6 +1123,8 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         if len(report["selected"]) >= limit:
             report["filtered"] += 1
             continue
+        if deal.get("offer_only"):
+            report["offer_only"] += 1
         if dry_run:
             report["selected"].append(deal)
         else:
@@ -1037,6 +1133,18 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
             report["queued"] += 1
     if dry_run:
         report["queued"] = 0
+    log.info(
+        "Deal filter stages: seen=%d expired=%d out_of_stock=%d "
+        "no_discount=%d no_price=%d over_price=%d invalid=%d "
+        "not_affiliated=%d duplicates=%d offer_only_selected=%d "
+        "fallback_999=%d selected=%d queued=%d",
+        report["seen"], report["expired"], report["out_of_stock"],
+        report["no_discount"], report["no_price"], report["over_price"],
+        report["invalid"], report["affiliate_blocked"],
+        report["duplicates"], report["offer_only"],
+        report["fallback_over_price"], len(report["selected"]),
+        report["queued"],
+    )
     return report
 
 
@@ -1128,14 +1236,28 @@ def format_fetch_report(report):
         "🔎 <b>Deal fetch report</b>" + (" (dry-run, queue cheyyaledu)" if report.get("dry_run") else ""),
         f"Sources: {'; '.join(report.get('sources') or ['-'])}",
         f"Seen: {report['seen']} | Filtered: {report['filtered']} "
-        f"(expired {report['expired']}, invalid {report['invalid']}, "
-        f"affiliate-blocked {report.get('affiliate_blocked', 0)}) | "
-        f"Duplicates: {report['duplicates']} | Queued: {report['queued']}",
+        f"(expired {report['expired']}, out-of-stock "
+        f"{report.get('out_of_stock', 0)}, no-discount "
+        f"{report.get('no_discount', 0)}, no-price "
+        f"{report.get('no_price', 0)}, over-price "
+        f"{report.get('over_price', 0)}, invalid {report['invalid']}, "
+        f"not-affiliated {report.get('affiliate_blocked', 0)}) | "
+        f"Duplicates: {report['duplicates']} | "
+        f"Offer-only: {report.get('offer_only', 0)} | "
+        f"Queued: {report['queued']}",
     ]
     for deal in report.get("selected", []):
-        pct = discount_percent(deal["price"], deal.get("mrp"))
-        suffix = f" ({pct}% OFF)" if pct else ""
-        lines.append(f"• {html.escape(deal['title'])} — {_money(deal['price'])}{suffix}")
+        pct = discount_percent(deal.get("price"), deal.get("mrp")) \
+            or int(deal.get("percent_off") or 0)
+        if deal.get("price"):
+            suffix = f" ({pct}% OFF)" if pct else ""
+            lines.append(
+                f"• {html.escape(deal['title'])} — {_money(deal['price'])}{suffix}")
+        else:
+            offer = deal.get("discount_text") or (f"{pct}% OFF" if pct else "offer")
+            lines.append(
+                f"• {html.escape(deal['title'])} — {html.escape(offer)} "
+                "(exact price link lo)")
     for warning in report.get("warnings", []):
         lines.append(f"⚠️ {html.escape(warning)}")
     for error in report.get("errors", []):
@@ -1187,43 +1309,125 @@ def _destination_url(tracking_url):
     return inner if inner and _is_http_url(inner) else url
 
 
-def parse_cuelinks_offers(payload):
-    """Parse GET /offers payload -> candidates (defensive, documented shape).
+def _parse_discount_text(*texts):
+    """Discount text nunchi (percent, clean_text). Invent cheyyamu.
 
-    Offer fields: title, description, campaign_name, categories[{name}],
-    tracking_url, status, end_date, original_price, discount_price,
-    percent_off. Only live offers with a real price + genuine discount
-    become candidates; the rest are dropped here (check-before-post).
+    'Flat 40% OFF', 'Up to 70% off', 'Rs.200 OFF', '₹150 cashback' lanti
+    API ichina text matrame parse chestham.
     """
-    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+    blob = " ".join(str(t or "") for t in texts)
+    blob = " ".join(blob.split())
+    m = re.search(r"(\d{1,3})\s*%\s*(?:off|discount|cashback)?", blob, re.I)
+    if m and 0 < int(m.group(1)) <= 95:
+        pct = int(m.group(1))
+        upto = "Up to " if re.search(r"up\s*to\s*$", blob[:m.start()], re.I) else ""
+        return pct, f"{upto}{pct}% OFF"
+    m = re.search(r"(?:flat\s*)?(?:rs\.?|₹|inr)\s*([0-9][0-9,]*)\s*"
+                  r"(off|cashback|discount)", blob, re.I)
+    if m:
+        return 0, f"₹{int(m.group(1).replace(',', '')):,} {m.group(2).upper()}"
+    m = re.search(r"\b(free shipping|buy one get one|bogo)\b", blob, re.I)
+    if m:
+        return 0, m.group(1).title()
+    return 0, ""
+
+
+def parse_cuelinks_offers(payload, stats=None):
+    """Parse GET /offers payload -> candidates (defensive, many variants).
+
+    Real Cuelinks offers chala varaku coupon/offer objects: title lo
+    'Flat 40% OFF', campaign_name, tracking_url, end_date untayi kaani
+    product price/image undavu. Andhuke:
+    - field variants anni accept chestham (title/name, tracking_url/
+      destination_url/url, discount_price/sale_price, campaign dict...),
+    - price unna deal: genuine discount (MRP>price leda percent_off)
+      unte matrame,
+    - price leni offer: discount percent/text unte offer_only candidate
+      (post lo 'offer chudandi', fake price ledhu),
+    - discount ye leni offer drop.
+    stats dict ichithe stage counts andulo fill avuthayi (secrets levu).
+    """
+    if stats is None:
+        stats = {}
+    for key in ("seen", "not_live", "no_url", "no_title", "no_discount",
+                "no_price_offer", "with_price", "kept"):
+        stats.setdefault(key, 0)
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if isinstance(data, dict):  # {"data": {"offers": [...]}} variant
+        data = _first_present(data, ("offers", "items", "results", "data"))
+    if not isinstance(data, list):
         keys = sorted(payload.keys()) if isinstance(payload, dict) else type(payload).__name__
         raise ValueError(
             f"Cuelinks offers response shape artham kaledu (keys: {keys}). "
             "API key scopes (read:offers) check cheyandi."
         )
     candidates = []
-    for offer in payload["data"]:
+    for offer in data:
         if not isinstance(offer, dict):
             continue
-        if str(offer.get("status") or "live").lower() != "live":
+        stats["seen"] += 1
+        status = str(_first_present(
+            offer, ("status", "offer_status", "state")) or "live").lower()
+        if status not in ("live", "active", "approved", "published", ""):
+            stats["not_live"] += 1
             continue
-        tracking = str(offer.get("tracking_url") or "").strip()
+        tracking = str(_first_present(offer, (
+            "tracking_url", "destination_url", "landing_url", "deal_url",
+            "affiliate_url", "goto_url", "url", "link")) or "").strip()
         if not _is_http_url(tracking):
+            stats["no_url"] += 1
             continue
-        price = parse_money_value(offer.get("discount_price"))
-        mrp = parse_money_value(offer.get("original_price"))
-        if price is None or price <= 0:
-            continue  # no verified price -> never post a guessed one
-        if mrp is not None and mrp <= price:
+        title = _first_present(offer, (
+            "title", "name", "offer_title", "heading", "deal_title"))
+        if not str(title or "").strip():
+            stats["no_title"] += 1
+            continue
+        price = parse_money_value(_first_present(offer, (
+            "discount_price", "sale_price", "offer_price", "current_price",
+            "discounted_price", "selling_price", "price")))
+        mrp = parse_money_value(_first_present(offer, (
+            "original_price", "mrp", "list_price", "retail_price",
+            "maximum_retail_price", "old_price")))
+        if price is not None and price <= 0:
+            price = None
+        if mrp is not None and price is not None and mrp <= price:
             mrp = None
-        if not discount_percent(price, mrp):
-            continue  # genuine discount lekapothe deal kadu
-        categories = offer.get("categories") or []
+        percent_raw = parse_money_value(_first_present(offer, (
+            "percent_off", "discount_percent", "discount_percentage",
+            "off_percent", "percentage_off")))
+        percent = int(percent_raw) if percent_raw and 0 < percent_raw <= 95 else 0
+        description = str(_first_present(offer, (
+            "description", "short_description", "offer_text",
+            "discount_text", "terms")) or "")
+        text_percent, discount_text = _parse_discount_text(
+            _first_present(offer, ("discount_text", "offer_text", "coupon_text")),
+            title, description)
+        percent = percent or text_percent
+        if percent and not discount_text:
+            discount_text = f"{percent}% OFF"
+        genuine = bool(discount_percent(price, mrp) or percent or discount_text)
+        if not genuine:
+            stats["no_discount"] += 1
+            continue
+        campaign = offer.get("campaign")
+        merchant = str(_first_present(offer, (
+            "campaign_name", "merchant", "store", "advertiser", "brand"))
+            or (campaign.get("name") if isinstance(campaign, dict) else "")
+            or "").strip()
+        categories = offer.get("categories") or offer.get("category") or []
         category = ""
-        if categories and isinstance(categories[0], dict):
-            category = str(categories[0].get("name") or "")
-        merchant = str(offer.get("campaign_name") or "").strip()
-        note = " ".join(str(offer.get("description") or "").split())[:300]
+        if isinstance(categories, list) and categories:
+            first = categories[0]
+            category = str(first.get("name") or "") if isinstance(first, dict) else str(first)
+        elif isinstance(categories, dict):
+            category = str(categories.get("name") or "")
+        elif isinstance(categories, str):
+            category = categories
+        note = " ".join(description.split())[:300]
+        coupon = str(_first_present(
+            offer, ("coupon_code", "coupon", "promo_code")) or "").strip()
+        if coupon and coupon.lower() not in note.lower():
+            note = (note + f" Coupon code: {coupon}").strip()
         if merchant and merchant.lower() not in note.lower():
             note = f"{merchant} deal" + (f" — {note}" if note else "")
         in_stock_raw = _first_present(
@@ -1232,23 +1436,36 @@ def parse_cuelinks_offers(payload):
             False, "false", "False", 0, "0", "no",
             "out_of_stock", "out of stock", "sold_out", "unavailable",
         )
+        image = _first_present(offer, (
+            "image_url", "image", "thumbnail", "imageUrl", "banner_url",
+            "creative_url", "logo_url"))
+        if not image and isinstance(campaign, dict):
+            image = _first_present(campaign, ("image_url", "logo_url", "logo"))
+        offer_only = price is None
         cand = _clean_candidate(
-            title=offer.get("title"),
+            title=title,
             price=price,
-            mrp=mrp,
+            mrp=mrp if price else None,
             url=_destination_url(tracking),
-            image_url=_first_present(offer, ("image_url", "image", "thumbnail")),
+            image_url=image,
             note=note,
             source="cuelinks",
             merchant=merchant,
-            expires_at=offer.get("end_date"),
+            expires_at=_first_present(offer, (
+                "end_date", "valid_till", "valid_until", "expiry",
+                "expires_at", "endDate", "expiration_date")),
             in_stock=in_stock,
             category=category,
             require_discount=True,
+            percent_off=percent,
+            discount_text=discount_text,
+            offer_only=offer_only,
         )
         # Video kosam exact product page (image akkada nunchi matrame).
         cand["destination_url"] = _destination_url(tracking)
         candidates.append(cand)
+        stats["kept"] += 1
+        stats["no_price_offer" if offer_only else "with_price"] += 1
     return candidates
 
 
@@ -1285,9 +1502,10 @@ def fetch_cuelinks_candidates(config, opener=None, now=None, max_convert=30):
     """Live Cuelinks offers -> affiliated tracked-link candidates.
 
     Searches all channel categories when CUELINKS_KEYWORDS is set, else one
-    broad live-deals call. Every candidate's link is converted and only
-    affiliated=true deals survive. Conversion is capped (best-ranked first)
-    to stay well inside free rate limits.
+    broad live-deals call. 0 candidates vasthe okka broad retry (offer_type/
+    valid_on filters lekunda) — aa filters ye anni offers ni aapesthe
+    telustundi. Every candidate's link is converted and only
+    affiliated=true deals survive. Stage counts log avuthayi (no secrets).
     """
     if not config.cuelinks_configured:
         raise ValueError(
@@ -1297,23 +1515,36 @@ def fetch_cuelinks_candidates(config, opener=None, now=None, max_convert=30):
     now = now or datetime.now(IST)
     searches = config.cuelinks_keywords or [""]
     candidates, errors = [], []
-    for keyword in searches:
-        params = {
-            "offer_type": "deal",
-            "valid_on": now.date().isoformat(),
-            "per_page": 100,
-            "sort": "end_date",
-            "order": "asc",
-        }
+    stats = {}
+
+    def _search(keyword, broad=False):
+        params = {"per_page": 100, "sort": "end_date", "order": "asc"}
+        if not broad:
+            params["offer_type"] = "deal"
+            params["valid_on"] = now.date().isoformat()
         if str(config.cuelinks_channel_id).isdigit():
             params["channel_id"] = int(config.cuelinks_channel_id)
         if keyword:
             params["q"] = keyword
         url = f"{CUELINKS_BASE_URL}/offers?" + urllib.parse.urlencode(params)
+        raw = _http_get_bytes(url, _cuelinks_headers(config), opener,
+                              "Cuelinks offers API")
+        return parse_cuelinks_offers(json.loads(raw.decode("utf-8")), stats)
+
+    for keyword in searches:
         try:
-            raw = _http_get_bytes(url, _cuelinks_headers(config), opener,
-                                  "Cuelinks offers API")
-            candidates.extend(parse_cuelinks_offers(json.loads(raw.decode("utf-8"))))
+            candidates.extend(_search(keyword))
+        except json.JSONDecodeError:
+            errors.append("Cuelinks offers API: invalid JSON response.")
+        except ValueError as exc:
+            errors.append(str(exc))
+    if not candidates and not errors:
+        log.warning(
+            "Cuelinks: filtered search lo 0 candidates (seen=%d) — "
+            "broad retry chestunnanu (offer_type/valid_on lekunda).",
+            stats.get("seen", 0))
+        try:
+            candidates.extend(_search("", broad=True))
         except json.JSONDecodeError:
             errors.append("Cuelinks offers API: invalid JSON response.")
         except ValueError as exc:
@@ -1322,23 +1553,33 @@ def fetch_cuelinks_candidates(config, opener=None, now=None, max_convert=30):
         raise ValueError(" ".join(errors))
     for error in errors:
         log.warning("%s", error)
+    log.info(
+        "Cuelinks offers stages: seen=%d not_live=%d no_url=%d "
+        "no_title=%d no_discount=%d with_price=%d no_price_offer=%d kept=%d",
+        stats.get("seen", 0), stats.get("not_live", 0),
+        stats.get("no_url", 0), stats.get("no_title", 0),
+        stats.get("no_discount", 0), stats.get("with_price", 0),
+        stats.get("no_price_offer", 0), stats.get("kept", 0))
 
     # Rank, dedupe by destination URL, convert best first (capped).
-    ranked, seen = [], set()
+    ranked, seen, duplicates = [], set(), 0
     for cand in rank_candidates(candidates):
         norm = normalize_url(cand["url"])
         if norm in seen:
+            duplicates += 1
             continue
         seen.add(norm)
         ranked.append(cand)
-    affiliated = []
+    affiliated, not_affiliated, convert_errors = [], 0, 0
     for cand in ranked[:max_convert]:
         try:
             converted = cuelinks_convert(config, cand["url"], opener=opener)
         except ValueError as exc:
+            convert_errors += 1
             log.warning("Cuelinks convert avvaledu (%s): %s", cand["title"], exc)
             continue
         if converted is None:
+            not_affiliated += 1
             log.info("Affiliated kadu, skip: %s", cand["title"])
             continue
         cand = dict(cand)
@@ -1346,6 +1587,11 @@ def fetch_cuelinks_candidates(config, opener=None, now=None, max_convert=30):
         if converted["merchant"] and not cand.get("merchant"):
             cand["merchant"] = converted["merchant"]
         affiliated.append(cand)
+    log.info(
+        "Cuelinks convert stages: ranked=%d duplicates=%d "
+        "not_affiliated=%d convert_errors=%d affiliated=%d",
+        len(ranked), duplicates, not_affiliated, convert_errors,
+        len(affiliated))
     return affiliated
 
 
@@ -1379,6 +1625,8 @@ def _groq_output_ok(text, deal):
         return False
     if "stock takkuva" in text.lower() or "low stock" in text.lower():
         return False  # unverified stock claim -> reject, use template
+    if not deal.get("price"):
+        return False  # offer-only: Groq vaddu, template safe
     allowed = {int(deal["price"])}
     if deal.get("mrp"):
         allowed.add(int(deal["mrp"]))
@@ -1390,9 +1638,10 @@ def _groq_output_ok(text, deal):
 
 def groq_format_deal(config, deal, opener=None):
     """Groq trendy message (HTML-escaped, link inserted) or None on failure."""
-    if not config.groq_configured:
+    if not config.groq_configured or not deal.get("price"):
         return None
-    pct = discount_percent(deal["price"], deal.get("mrp"))
+    pct = discount_percent(deal["price"], deal.get("mrp")) \
+        or int(deal.get("percent_off") or 0)
     facts = {
         "title": deal["title"],
         "price_inr": int(deal["price"]),
@@ -1466,10 +1715,16 @@ def next_queued_deal(state):
 
 def generate_ad_brief(deal, channel_link=""):
     """Reusable advertisement-video script brief for one queued deal."""
-    pct = discount_percent(deal["price"], deal.get("mrp"))
-    price_line = _money(deal["price"])
-    if deal.get("mrp") and pct:
-        price_line += f" (MRP {_money(deal['mrp'])}, {pct}% OFF)"
+    pct = discount_percent(deal.get("price"), deal.get("mrp")) \
+        or int(deal.get("percent_off") or 0)
+    if deal.get("price"):
+        price_line = _money(deal["price"])
+        if deal.get("mrp") and pct:
+            price_line += f" (MRP {_money(deal['mrp'])}, {pct}% OFF)"
+    else:
+        price_line = (deal.get("discount_text")
+                      or (f"{pct}% OFF" if pct else "offer")
+                      ) + " (exact price link lo check cheyandi)"
     as_of = deal.get("fetched_at") or deal.get("created_at") or "ippudu"
     link = channel_link.strip() or "[Telegram channel link ikkada pettandi]"
     return "\n".join([
