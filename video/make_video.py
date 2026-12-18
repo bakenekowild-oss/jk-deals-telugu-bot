@@ -370,55 +370,53 @@ def make_video(deal, out_mp4, workdir="build"):
     xfade_d = 0.4
     seg = (dur + xfade_d * 4) / 5
     frames = int(seg * fps)
-    price_scene = (f"MRP Rs.{money(deal['mrp'])}\nIVVALA Rs.{money(deal['price'])} MATRAME!"
-                   if deal.get("mrp") and d else
-                   f"IVVALA Rs.{money(deal['price'])} MATRAME!")
+    # Clean advertisement look (Amazon/Flipkart product ad la):
+    # white background, product photo peddaga clear ga, dark text,
+    # simple price. Neon colours / stickers / animated dummy design ledhu.
+    price_scene = (f"MRP Rs.{money(deal['mrp'])}  |  {d}% OFF"
+                   if deal.get("mrp") and d else "Ivvala price")
     title_scene = deal["title"] + (f"\n{seller(deal)}" if seller(deal) else "")
     scenes = [
-        ("AAGANDI!\nEe deal miss ayithe\nregret avutharu!", 78, 150, "yellow", 17),
-        (title_scene, 62, 170, "white", 20),
-        (price_scene, 84, 170, "yellow", 16),
-        ("Price/stock change avuthayi!\nBuy mundu check cheyandi!", 68, 190, "white", 20),
-        ("Buy link Telegram lo!\nJK Deals Telugu\nJOIN AVANDI!", 76, 170, "yellow", 24),
+        ("Ee deal chudandi!", 64, 150, 24),
+        (title_scene, 54, 130, 24),
+        (price_scene, 58, 170, 24),
+        ("Price/stock change avuthayi\nBuy mundu check cheyandi", 52, 150, 26),
+        ("Buy link Telegram lo\nJK Deals Telugu", 60, 150, 24),
     ]
-    # Zoom/pan directions prathi scene ki vere (same image cycle ayina fresh)
-    moves = [("min(1+0.0016*on,1.18)", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),
-             ("1.16", "(iw-iw/zoom)*on/%d" % frames, "ih/2-(ih/zoom/2)"),
-             ("min(1.18-0.0016*on,1.18)", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),
-             ("1.16", "(iw-iw/zoom)*(1-on/%d)" % frames, "(ih-ih/zoom)*on/%d" % frames),
-             ("min(1+0.0012*on,1.14)", "iw/2-(iw/zoom/2)", "(ih-ih/zoom)*(1-on/%d)" % frames)]
     filters = []
-    for i, (text, size, y, color, wrap) in enumerate(scenes):
+    for i, (text, size, y, wrap) in enumerate(scenes):
         tf = _textfile(workdir, f"scene{i}.txt", text, wrap)
-        z, zx, zy = moves[i]
+        # Product photo frame motham dominate cheyyali: white card pai
+        # pedda photo, slow gentle zoom matrame.
         chain = (
-            f"[{i}:v]split=2[bg{i}][fg{i}];"
-            f"[bg{i}]scale=1080:1920:force_original_aspect_ratio=increase,"
-            f"crop=1080:1920,gblur=sigma=45,eq=brightness=-0.22:saturation=1.25,"
-            f"vignette=PI/4[bgb{i}];"
-            f"[fg{i}]scale=1080:1080:force_original_aspect_ratio=increase,"
-            f"crop=1080:1080,zoompan=z='{z}':x='{zx}':y='{zy}':d={frames}:"
-            f"s=1000x1000:fps={fps}[fgz{i}];"
-            f"[bgb{i}][fgz{i}]overlay=(W-w)/2:600,"
-            f"drawbox=x=40:y=520:w=1000:h=8:color=yellow@0.9:t=fill")
-        # Discount sticker (exact discount matrame) prathi scene paina
-        if d:
-            chain += (f",drawtext=expansion=none:fontfile={font}:"
-                      f"text='-{d}% OFF':fontsize=64:fontcolor=white:"
-                      f"box=1:boxcolor=red@0.92:boxborderw=22:x=w-text_w-50:y=60")
-        # Price badge kindha (exact price)
-        chain += (f",drawtext=expansion=none:fontfile={font}:"
-                  f"text='Rs.{money(deal['price'])}':fontsize=72:fontcolor=black:"
-                  f"box=1:boxcolor=yellow@0.95:boxborderw=24:"
-                  f"x=(w-text_w)/2:y=1660")
+            f"[{i}:v]scale=1040:1180:force_original_aspect_ratio=decrease,"
+            f"pad=1080:1220:(ow-iw)/2:(oh-ih)/2:color=white,format=rgba,"
+            f"split=2[fg{i}][bg{i}];"
+            f"[bg{i}]drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill[bgw{i}];"
+            f"[bgw{i}][fg{i}]overlay=0:0,"
+            f"zoompan=z='min(1+0.00045*on,1.07)':x='iw/2-(iw/zoom/2)':"
+            f"y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1220:fps={fps},"
+            f"pad=1080:1920:0:400:color=0xf7f7f7,"
+            f"drawbox=x=0:y=0:w=iw:h=110:color=0x131921:t=fill,"
+            f"drawtext=expansion=none:fontfile={font}:"
+            f"text='JK Deals Telugu':fontsize=44:fontcolor=white:"
+            f"x=(w-text_w)/2:y=32")
+        # Headline dark text, box ledhu
         chain += (f",drawtext=expansion=none:fontfile={font}:textfile={tf}:"
-                  f"fontsize={size}:fontcolor={color}:borderw=7:bordercolor=black:"
-                  f"box=1:boxcolor=black@0.42:boxborderw=18:line_spacing=14:"
-                  f"x=(w-text_w)/2:y={y},"
-                  f"trim=duration={seg:.3f},setpts=PTS-STARTPTS,fps={fps},"
-                  f"format=yuv420p[s{i}]")
+                  f"fontsize={size}:fontcolor=0x111111:line_spacing=12:"
+                  f"text_align=center:"
+                  f"x=(w-text_w)/2:y={y}")
+        # Simple price line kindha: red price + green OFF (exact data)
+        price_txt = f"Rs.{money(deal['price'])}"
+        if d:
+            price_txt += f"   {d}% OFF"
+        chain += (f",drawtext=expansion=none:fontfile={font}:"
+                  f"text='{price_txt}':fontsize=76:fontcolor=0xB12704:"
+                  f"x=(w-text_w)/2:y=1640")
+        chain += (f",trim=duration={seg:.3f},setpts=PTS-STARTPTS,"
+                  f"fps={fps},format=yuv420p[s{i}]")
         filters.append(chain)
-    transitions = ["fade", "slideleft", "fade", "slideright"]
+    transitions = ["fade", "fade", "fade", "fade"]
     cur = "s0"
     for i in range(1, 5):
         offset = i * seg - xfade_d * i
@@ -429,7 +427,7 @@ def make_video(deal, out_mp4, workdir="build"):
         cur = nxt
     bar = _textfile(workdir, "bar.txt", f"Telegram: {TELEGRAM}   |   #ad", 40)
     filters.append(
-        f"[{cur}]drawbox=x=0:y=ih-150:w=iw:h=150:color=black@0.72:t=fill,"
+        f"[{cur}]drawbox=x=0:y=ih-150:w=iw:h=150:color=0x131921:t=fill,"
         f"drawtext=expansion=none:fontfile={font}:textfile={bar}:fontsize=46:"
         f"fontcolor=white:x=(w-text_w)/2:y=h-100[vout]")
     cmd = ["ffmpeg", "-y"]
