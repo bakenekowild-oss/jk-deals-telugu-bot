@@ -71,6 +71,17 @@ DEAL_CATEGORIES = (
 # --------------------------------------------------------------------------
 # Config
 # --------------------------------------------------------------------------
+def _clean_api_key(raw):
+    """Secret paste mistakes clean: quotes/space/'Token ' prefix teeseyandi.
+
+    GitHub Secret lo key ni "Token xxx" leda quotes tho paste chesthe
+    Cuelinks 401/403 istundi; ikkada normalise chestham. Value log avvadu.
+    """
+    key = str(raw or "").strip().strip('"').strip("'").strip()
+    if key.lower().startswith("token "):
+        key = key[6:].strip()
+    return key
+
 @dataclass
 class Config:
     bot_token: str = ""
@@ -95,6 +106,7 @@ class Config:
     amazon_associate_tag: str = ""
     # Cuelinks + Groq free external automation (secrets via env only)
     cuelinks_api_key: str = ""
+    cuelinks_channel_id: str = ""
     cuelinks_keywords: list = field(default_factory=list)
     groq_api_key: str = ""
     groq_model: str = DEFAULT_GROQ_MODEL
@@ -144,7 +156,8 @@ class Config:
             fetch_interval_hours=max(0.0, fetch_interval),
             telegram_channel_link=(env.get("TELEGRAM_CHANNEL_LINK") or "").strip(),
             amazon_associate_tag=(env.get("AMAZON_ASSOCIATE_TAG") or "").strip(),
-            cuelinks_api_key=(env.get("CUELINKS_API_KEY") or "").strip(),
+            cuelinks_api_key=_clean_api_key(env.get("CUELINKS_API_KEY")),
+            cuelinks_channel_id=(env.get("CUELINKS_CHANNEL_ID") or "").strip(),
             cuelinks_keywords=[
                 k.strip()
                 for k in (env.get("CUELINKS_KEYWORDS") or "").split(",")
@@ -469,7 +482,9 @@ def apply_amazon_tag(deal, associate_tag, now=None):
 # State (persistent JSON)
 # --------------------------------------------------------------------------
 def empty_state():
-    return {"paused": False, "queue": [], "posted_urls": [], "next_id": 1}
+    return {"paused": False, "queue": [], "posted_urls": [], "next_id": 1,
+            "posted_deals": [], "video": {"used": [], "posted": {},
+                                          "daily": {"date": "", "count": 0}}}
 
 
 class StateStore:
@@ -613,15 +628,56 @@ def parse_expiry(value):
         return None
 
 
+def _http_error_detail(exc):
+    """Server error body nunchi chinna safe message. Key eppudu raadhu.
+
+    Cuelinks 403 body lo exact reason untundi (e.g. missing scope);
+    adhi log chesthe secret/scope problem ventane telustundi.
+    """
+    try:
+        raw = exc.read(2048)
+    except Exception:  # noqa: BLE001 - body lekapothe code matrame
+        return ""
+    text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+    try:
+        payload = json.loads(text)
+        if isinstance(payload, dict):
+            text = str(payload.get("error") or payload.get("message")
+                       or payload.get("detail") or text)
+    except (json.JSONDecodeError, ValueError):
+        pass
+    text = " ".join(text.split())[:300]
+    # Token/key lanti long strings eppudu log cheyyamu.
+    text = re.sub(r"(?i)(token|api[_-]?key|authorization)\s*[:=]?\s*\S+", r"\1 [redacted]", text)
+    text = re.sub(r"\b[A-Za-z0-9_\-]{32,}\b", "[redacted]", text)
+    return text
+
+
+def _http_error(source_label, exc):
+    detail = _http_error_detail(exc)
+    msg = f"{source_label} HTTP {exc.code} error vachindi."
+    if detail:
+        msg += f" Server cheppindi: {detail}"
+    if exc.code == 403 and "Cuelinks" in source_label:
+        msg += (" 403 ante samanyanga API key ki scope ledhu "
+                "(offers ki read:offers, convert ki write:links) leda "
+                "GitHub Secret lo paatha/wrong key undi. Cuelinks lo key "
+                "scopes check chesi, kotha key tho CUELINKS_API_KEY secret "
+                "update cheyandi.")
+    if exc.code == 401 and "Cuelinks" in source_label:
+        msg += " Key invalid/expired; CUELINKS_API_KEY secret update cheyandi."
+    return ValueError(msg)
+
+
 def _http_get_bytes(url, headers, opener, source_label):
-    """GET bytes. Errors name the source only — never the URL or secrets."""
+    """GET bytes. Errors name source + server reason, never URL/secrets."""
     req = urllib.request.Request(url, headers=headers or {})
     open_fn = opener or urllib.request.urlopen
     try:
         with open_fn(req, timeout=30) as resp:
             return resp.read()
     except urllib.error.HTTPError as exc:
-        raise ValueError(f"{source_label} HTTP {exc.code} error vachindi.")
+        raise _http_error(source_label, exc)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise ValueError(f"{source_label} network error: {type(exc).__name__}")
 
@@ -937,6 +993,7 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         deal["merchant"] = cand.get("merchant") or ""
         deal["expires_at"] = cand.get("expires_at")
         deal["category"] = cand.get("category") or ""
+        deal["destination_url"] = cand.get("destination_url") or ""
         deal["fetched_at"] = now.isoformat()
         try:
             deal, warnings = prepare_affiliate_deal(
@@ -1102,7 +1159,7 @@ def _http_post_json(url, payload, headers, opener, source_label):
         with open_fn(req, timeout=30) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as exc:
-        raise ValueError(f"{source_label} HTTP {exc.code} error vachindi.")
+        raise _http_error(source_label, exc)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise ValueError(f"{source_label} network error: {type(exc).__name__}")
     try:
@@ -1112,9 +1169,14 @@ def _http_post_json(url, payload, headers, opener, source_label):
 
 
 def _cuelinks_headers(config):
+    # Docs: Authorization: Token <key> (Bearer kaadhu). Browser-lanti
+    # User-Agent kuda: default Python-urllib UA ni konni CDNs 403 tho
+    # block chestayi, anduke explicit UA peduthunnam.
     return {
         "Authorization": f"Token {config.cuelinks_api_key}",
         "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; JKDealsTeluguBot/1.0; "
+                      "+https://t.me/JKDealsTelugu)",
     }
 
 
@@ -1170,7 +1232,7 @@ def parse_cuelinks_offers(payload):
             False, "false", "False", 0, "0", "no",
             "out_of_stock", "out of stock", "sold_out", "unavailable",
         )
-        candidates.append(_clean_candidate(
+        cand = _clean_candidate(
             title=offer.get("title"),
             price=price,
             mrp=mrp,
@@ -1183,7 +1245,10 @@ def parse_cuelinks_offers(payload):
             in_stock=in_stock,
             category=category,
             require_discount=True,
-        ))
+        )
+        # Video kosam exact product page (image akkada nunchi matrame).
+        cand["destination_url"] = _destination_url(tracking)
+        candidates.append(cand)
     return candidates
 
 
@@ -1193,9 +1258,12 @@ def cuelinks_convert(config, url, opener=None):
     Only affiliated=true links earn commission, so anything else returns
     None and the deal is never queued.
     """
+    body = {"url": url, "shorten": True, "subid": "jk-deals-telugu"}
+    if str(config.cuelinks_channel_id).isdigit():
+        body["channel_id"] = int(config.cuelinks_channel_id)
     payload = _http_post_json(
         f"{CUELINKS_BASE_URL}/links/convert",
-        {"url": url, "shorten": True, "subid": "jk-deals-telugu"},
+        body,
         _cuelinks_headers(config), opener, "Cuelinks convert API",
     )
     data = payload.get("data") if isinstance(payload, dict) else None
@@ -1237,6 +1305,8 @@ def fetch_cuelinks_candidates(config, opener=None, now=None, max_convert=30):
             "sort": "end_date",
             "order": "asc",
         }
+        if str(config.cuelinks_channel_id).isdigit():
+            params["channel_id"] = int(config.cuelinks_channel_id)
         if keyword:
             params["q"] = keyword
         url = f"{CUELINKS_BASE_URL}/offers?" + urllib.parse.urlencode(params)
@@ -1532,6 +1602,12 @@ def post_due_deals(api, config, store, now=None):
             break
         remove_deal(store.state, deal["id"])
         store.state["posted_urls"].append(deal["url"])
+        # Per-product Reel/Short kosam exact posted deal copy (video job
+        # ide data vaduthundi, vere product data kalapadhu).
+        record = dict(deal)
+        record["telegram_posted_at"] = now.isoformat()
+        store.state.setdefault("posted_deals", []).append(record)
+        store.state["posted_deals"] = store.state["posted_deals"][-50:]
         posted.append(deal["id"])
         log.info("Deal %s post ayyindi: %s", deal["id"], deal["title"])
         store.save()
@@ -1835,6 +1911,12 @@ def main(argv=None):
                           help="Print candidates only; queue/post cheyyadu")
     cuelinks.add_argument("--limit", type=int, default=None,
                           help="Max deals queue cheyyali (default FETCH_MAX_QUEUE)")
+    video = sub.add_parser(
+        "video-deals",
+        help="Prathi posted product ki separate Reel+Short (video module)")
+    video.add_argument("--dry-run", action="store_true",
+                       help="Videos matrame, IG/YT post cheyyadhu")
+    video.add_argument("--limit", type=int, default=1)
     brief = sub.add_parser("ad-brief", help="Print ad-video script brief for a queued deal")
     brief.add_argument("--id", type=int, default=None,
                        help="Deal ID (ivvakapothe next queued deal)")
@@ -1870,6 +1952,10 @@ def main(argv=None):
             # Plain text for terminal: strip Telegram HTML tags.
             print(re.sub(r"</?[a-z]+>", "", format_fetch_report(report)))
             return 0
+        if mode == "video-deals":
+            from video.main import run as run_video
+            return run_video(dry_run=args.dry_run, limit=args.limit,
+                             state_file=str(config.state_file))
         if mode == "ad-brief":
             deal = (find_deal(store.state, args.id) if args.id is not None
                     else next_queued_deal(store.state))

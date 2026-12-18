@@ -131,8 +131,11 @@ matrame queue avuthayi). **Groq AI** trendy Telugu Roman LOOT DEAL ALERT
 message rasthundi; Groq lekapothe/fail ayithe bot template format use
 chestundi, post aagadu. Anni categories: instruments, gadgets, tools,
 music, home, fashion, mobile accessories — genuine discount, ₹499 lopu
-preference, stock/expiry check, duplicate check anni bot chestundi
-(check-before-post rule).
+preference, expiry/duplicate check bot chestundi. **Stock gurinchi nijam:**
+Cuelinks offer lo stock field unte matrame bot out-of-stock ni aapestundi;
+field lekapothe stock verify ayinattu kaadhu — anduke prathi post lo
+'price/stock change avuthayi, buy chese mundu check cheyandi' ani untundi,
+'Stock takkuva' lanti verify cheyyani claim bot pettadhu (check-before-post rule).
 
 **Step 1 — Cuelinks account + API key (free):**
 1. cuelinks.com lo free publisher account create cheyandi (channel:
@@ -158,6 +161,26 @@ fetch honest ga skip avuthundi, queue lo unna deals matrame post avuthayi.
 
 Local test: `python3 bot.py fetch-cuelinks --dry-run` (queue cheyyadu,
 candidates matrame chupistundi).
+
+### Per-product Reel + Short (same repo, FREE)
+
+Telegram lo post ayina **prathi product ki separate Reel (@jkeditalz_) +
+Short (@Jkeditalz)**. Video lo aa product image, exact title/price/MRP/
+seller matrame untayi — invented benefit/stock claim ledhu, image lekapothe
+video aaguthundi (vere/gradient image vadadhu). Cuelinks offer ki image
+lekapothe product page `og:image` theesthundi. Roju cap 5, prathi workflow
+run lo 1 product. Placeholder/sample deals reject avuthayi.
+
+GitHub Secrets: `IG_USER_ID`, `IG_ACCESS_TOKEN`, `YT_CLIENT_ID`,
+`YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` (chat lo pampoddu). Secrets lekapothe
+video step honest ga skip avuthundi. Local dry-run:
+`python3 bot.py video-deals --dry-run --limit 1` (post cheyyadhu).
+
+**Cuelinks 403 vasthe:** docs prakaram 403 = API key ki scope ledhu
+(`read:offers`/`write:links`) leda Secret lo paatha/wrong key. Log lo server
+reason kuda vastundi. Key scopes check chesi kotha key tho
+`CUELINKS_API_KEY` secret update cheyandi; channel ID ni GitHub Variable
+`CUELINKS_CHANNEL_ID` ga pettandi.
 
 ## 3. Affiliate safeguard (bot automatic ga chestundi)
 
@@ -332,6 +355,7 @@ Tests network/token lekunda run avuthayi (mock HTTP/API).
 
 ## Files
 - `bot.py` — full bot + automatic deal search (Python standard library matrame)
+- `video/` — per-product Reel+Short job (edge-tts + ffmpeg, `requirements.txt`)
 - `tests/test_bot.py`, `tests/test_fetch.py, tests/test_cuelinks_groq.py` — automated tests
 - `.env.example` — env var names (real values pettakandi)
 - `.github/workflows/scheduled-post.yml` — free GitHub Actions fetch + post
