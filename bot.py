@@ -1,0 +1,1489 @@
+#!/usr/bin/env python3
+"""
+Telegram shopping-deals channel automation.
+
+Standard library only. Two honest run modes:
+  poll      24/7 long polling: owner commands, instant join-request
+            auto-approve, and scheduled queue posting.
+  post-due  One-shot: post every queued deal whose time has come, then exit.
+            This is the mode GitHub Actions / cron can run. It cannot
+            auto-approve join requests (nothing is listening between runs).
+
+Secrets come from environment variables only. The bot token is never logged.
+
+Automatic deal search (fetch-deals) uses only legitimate, free affiliate
+sources: the Flipkart Affiliate API (registered affiliates) and/or free
+affiliate-network feeds the owner joins (EarnKaro/Cuelinks/Admitad style
+JSON/RSS). It never scrapes Flipkart/Amazon and never copies other channels.
+Amazon automatic search is NOT promised on day one: the Amazon Creators API
+(replacing PA-API 5) needs Associates enrollment plus qualifying-sales gates.
+Until then Amazon deals come from owner-sent links via /add, with the owner's
+Associate tag appended when configured and a price-as-of disclosure.
+"""
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import logging
+import os
+import re
+import sys
+import time
+import urllib.error
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+IST = ZoneInfo("Asia/Kolkata")
+log = logging.getLogger("telegram-shopping-bot")
+
+DEFAULT_POST_TIMES = "09:00,12:00,15:00,18:00,21:00"
+DEFAULT_DISCLOSURE = (
+    "Note: Ee link affiliate link undochu. Meeru konnapudu naaku chinna "
+    "commission ravochu, meeku extra cost undadu."
+)
+DEFAULT_FLIPKART_KEYWORDS = (
+    "usb fan,kitchen gadget,mobile holder,charging cable,storage organizer"
+)
+FLIPKART_SEARCH_URL = "https://affiliate-api.flipkart.net/affiliate/1.0/search.json"
+
+
+# --------------------------------------------------------------------------
+# Config
+# --------------------------------------------------------------------------
+@dataclass
+class Config:
+    bot_token: str = ""
+    owner_id: int = 0
+    channel_id: str = ""          # numeric -100... id or @username
+    post_times: list = field(default_factory=list)  # list[(hour, minute)]
+    state_file: Path = Path("state.json")
+    disclosure: str = DEFAULT_DISCLOSURE
+    welcome_text: str = ""
+    auto_approve: bool = True
+    poll_timeout: int = 10
+    # Automatic deal search (affiliate sources only; secrets via env)
+    flipkart_affiliate_id: str = ""
+    flipkart_affiliate_token: str = ""
+    flipkart_keywords: list = field(default_factory=list)
+    deal_feed_urls: list = field(default_factory=list)
+    deal_feed_auth_header: str = ""
+    max_price_inr: float = 499.0
+    fetch_max_queue: int = 5
+    fetch_interval_hours: float = 6.0
+    telegram_channel_link: str = ""
+    amazon_associate_tag: str = ""
+
+    @classmethod
+    def from_env(cls, env=None):
+        env = os.environ if env is None else env
+        owner_raw = (env.get("OWNER_ID") or "").strip()
+        try:
+            owner_id = int(owner_raw) if owner_raw else 0
+        except ValueError:
+            raise ValueError("OWNER_ID must be a number (your Telegram user id).")
+        try:
+            max_price = float(env.get("MAX_PRICE_INR") or 499)
+        except ValueError:
+            raise ValueError("MAX_PRICE_INR must be a number, example: 499")
+        if max_price <= 0:
+            raise ValueError("MAX_PRICE_INR must be greater than 0.")
+        try:
+            fetch_max_queue = int(env.get("FETCH_MAX_QUEUE") or 5)
+            fetch_interval = float(env.get("FETCH_INTERVAL_HOURS") or 6)
+        except ValueError:
+            raise ValueError("FETCH_MAX_QUEUE / FETCH_INTERVAL_HOURS must be numbers.")
+        keywords_raw = (env.get("FLIPKART_KEYWORDS") or "").strip() or DEFAULT_FLIPKART_KEYWORDS
+        return cls(
+            bot_token=(env.get("BOT_TOKEN") or "").strip(),
+            owner_id=owner_id,
+            channel_id=(env.get("CHANNEL_ID") or "").strip(),
+            post_times=parse_post_times(env.get("POST_TIMES_IST") or DEFAULT_POST_TIMES),
+            state_file=Path(env.get("STATE_FILE") or "state.json"),
+            disclosure=(env.get("AFFILIATE_DISCLOSURE", DEFAULT_DISCLOSURE) or "").strip(),
+            welcome_text=(env.get("WELCOME_TEXT") or "").strip(),
+            auto_approve=(env.get("AUTO_APPROVE") or "true").strip().lower()
+            in ("1", "true", "yes", "on"),
+            poll_timeout=max(1, min(50, int(env.get("POLL_TIMEOUT") or "10"))),
+            flipkart_affiliate_id=(env.get("FLIPKART_AFFILIATE_ID") or "").strip(),
+            flipkart_affiliate_token=(env.get("FLIPKART_AFFILIATE_TOKEN") or "").strip(),
+            flipkart_keywords=[k.strip() for k in keywords_raw.split(",") if k.strip()],
+            deal_feed_urls=[
+                u.strip()
+                for u in (env.get("DEAL_FEED_URLS") or "").split(",")
+                if u.strip()
+            ],
+            deal_feed_auth_header=(env.get("DEAL_FEED_AUTH_HEADER") or "").strip(),
+            max_price_inr=max_price,
+            fetch_max_queue=max(1, fetch_max_queue),
+            fetch_interval_hours=max(0.0, fetch_interval),
+            telegram_channel_link=(env.get("TELEGRAM_CHANNEL_LINK") or "").strip(),
+            amazon_associate_tag=(env.get("AMAZON_ASSOCIATE_TAG") or "").strip(),
+        )
+
+    @property
+    def flipkart_configured(self):
+        return bool(self.flipkart_affiliate_id and self.flipkart_affiliate_token)
+
+    @property
+    def fetch_configured(self):
+        return self.flipkart_configured or bool(self.deal_feed_urls)
+
+    def require(self, *names):
+        missing = [n for n in names if not getattr(self, n)]
+        if missing:
+            env_names = {
+                "bot_token": "BOT_TOKEN",
+                "owner_id": "OWNER_ID",
+                "channel_id": "CHANNEL_ID",
+            }
+            raise ValueError(
+                "Missing environment variable(s): "
+                + ", ".join(env_names[m] for m in missing)
+                + ". See .env.example / README."
+            )
+
+
+def parse_post_times(raw):
+    times = []
+    for part in str(raw).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            hh, mm = part.split(":")
+            hour, minute = int(hh), int(mm)
+        except ValueError:
+            raise ValueError(f"POST_TIMES_IST entry {part!r} is not HH:MM.")
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            raise ValueError(f"POST_TIMES_IST entry {part!r} is out of range.")
+        times.append((hour, minute))
+    if not times:
+        raise ValueError("POST_TIMES_IST must contain at least one HH:MM time.")
+    return sorted(set(times))
+
+
+# --------------------------------------------------------------------------
+# Deal validation / formatting (pure functions, unit-tested)
+# --------------------------------------------------------------------------
+def _is_http_url(url):
+    try:
+        p = urllib.parse.urlparse(url)
+    except ValueError:
+        return False
+    return p.scheme in ("http", "https") and bool(p.netloc)
+
+
+def normalize_url(url):
+    p = urllib.parse.urlparse(str(url).strip())
+    path = p.path.rstrip("/") or "/"
+    return urllib.parse.urlunparse(
+        (p.scheme.lower(), p.netloc.lower(), path, "", p.query, "")
+    )
+
+
+def validate_deal(title, price, mrp, url, image_url=""):
+    """Return a clean deal dict or raise ValueError with a user-facing reason."""
+    title = " ".join(str(title or "").split())
+    if not title:
+        raise ValueError("Title empty undakudadu.")
+    if len(title) > 200:
+        raise ValueError("Title 200 characters lopu undali.")
+    try:
+        price = float(price)
+    except (TypeError, ValueError):
+        raise ValueError("Price number ga ivvandi, example: 299")
+    if price <= 0:
+        raise ValueError("Price 0 kanna ekkuva undali.")
+    if mrp in (None, "", "-"):
+        mrp_val = None
+    else:
+        try:
+            mrp_val = float(mrp)
+        except (TypeError, ValueError):
+            raise ValueError("MRP number ga ivvandi, leda '-' pettandi.")
+        if mrp_val < price:
+            raise ValueError(
+                "MRP price kanna takkuva undakudadu. Fake discount pettakandi."
+            )
+        if mrp_val == price:
+            mrp_val = None  # no real discount; do not show one
+    url = str(url or "").strip()
+    if not _is_http_url(url):
+        raise ValueError("Buy URL http:// leda https:// tho start avvali.")
+    image_url = str(image_url or "").strip()
+    if image_url == "-":
+        image_url = ""
+    if image_url and not _is_http_url(image_url):
+        raise ValueError("Image URL http:// leda https:// tho start avvali, leda '-' pettandi.")
+    return {
+        "title": title,
+        "price": price,
+        "mrp": mrp_val,
+        "url": url,
+        "image_url": image_url,
+    }
+
+
+def discount_percent(price, mrp):
+    if not mrp or mrp <= price:
+        return 0
+    return round((mrp - price) * 100 / mrp)
+
+
+def _money(value):
+    value = float(value)
+    if value == int(value):
+        return f"₹{int(value):,}"
+    return f"₹{value:,.2f}"
+
+
+def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
+    """Telugu Roman deal post, Telegram HTML parse mode. Title/note escaped."""
+    lines = [f"🛍️ <b>{html.escape(deal['title'])}</b>", ""]
+    mrp = deal.get("mrp")
+    pct = discount_percent(deal["price"], mrp)
+    if mrp and pct:
+        lines.append(
+            f"💰 Price: <b>{_money(deal['price'])}</b>  "
+            f"<s>{_money(mrp)}</s>  ({pct}% OFF)"
+        )
+    else:
+        lines.append(f"💰 Price: <b>{_money(deal['price'])}</b>")
+    as_of_raw = deal.get("price_as_of") or deal.get("fetched_at")
+    if as_of_raw:
+        try:
+            as_of = datetime.fromisoformat(str(as_of_raw))
+            if as_of.tzinfo is None:
+                as_of = as_of.replace(tzinfo=IST)
+            lines.append(
+                f"🕐 Price check time: {as_of.astimezone(IST):%d %b %Y, %I:%M %p} IST"
+            )
+        except ValueError:
+            pass
+    note = " ".join(str(deal.get("note") or "").split())
+    if note:
+        lines += ["", html.escape(note[:500])]
+    lines += ["", "👇 Kindha Buy button tap chesi konandi. Price/offer marochu, konemundu okasari check cheyandi."]
+    if disclosure:
+        lines += ["", f"<i>{html.escape(disclosure)}</i>"]
+    return "\n".join(lines)
+
+
+def buy_keyboard(deal):
+    return {"inline_keyboard": [[{"text": "🛒 Buy Now", "url": deal["url"]}]]}
+
+
+def parse_add_command(text):
+    """
+    /add Title | price | mrp-or- | url | image-or- | note (optional)
+    Returns (deal_dict, note). Raises ValueError with a user-facing reason.
+    """
+    body = text.split(None, 1)[1] if len(text.split(None, 1)) > 1 else ""
+    parts = [p.strip() for p in body.split("|")]
+    if len(parts) < 4:
+        raise ValueError(
+            "Format: /add Title | price | MRP leda - | buy URL | image URL leda - | note\n"
+            "Example: /add Mini USB Fan | 299 | 599 | https://example.com/fan | - | Hostel ki useful"
+        )
+    allow_plain = bool(parts and parts[-1].strip().upper() == "PLAIN-OK")
+    if allow_plain:
+        parts = parts[:-1]
+    if len(parts) < 4:
+        raise ValueError(
+            "Format: /add Title | price | MRP leda - | buy URL | image URL leda - | note"
+        )
+    title, price, mrp, url = parts[0], parts[1], parts[2], parts[3]
+    image_url = parts[4] if len(parts) > 4 else ""
+    note = " | ".join(parts[5:]) if len(parts) > 5 else ""
+    deal = validate_deal(title, price, mrp, url, image_url)
+    deal["note"] = note.strip()
+    deal["allow_plain"] = allow_plain
+    return deal
+
+
+def is_amazon_url(url):
+    host = (urllib.parse.urlparse(str(url or "")).hostname or "").lower()
+    return host == "amzn.to" or "amazon." in host or host.startswith("amazon.")
+
+
+def is_flipkart_url(url):
+    host = (urllib.parse.urlparse(str(url or "")).hostname or "").lower()
+    return host == "flipkart.com" or host.endswith(".flipkart.com") or host == "fkrt.it"
+
+
+def get_query_param(url, key):
+    query = dict(urllib.parse.parse_qsl(
+        urllib.parse.urlparse(str(url or "")).query, keep_blank_values=True
+    ))
+    return query.get(key) or ""
+
+
+def prepare_affiliate_deal(deal, amazon_tag="", flipkart_id="", now=None,
+                           allow_plain=False):
+    """Affiliate safeguard: every Amazon/Flipkart post must earn for the owner.
+
+    - Plain product link + configured ID -> append the owner's tag/affid.
+    - Plain product link + no ID -> refuse (plain links earn nothing),
+      unless the owner explicitly overrides with PLAIN-OK / --allow-plain.
+    - Link already carrying a DIFFERENT tag -> never overwrite it silently;
+      refuse unless explicitly overridden (then it is kept, with a warning,
+      because commission would go to that other tag's owner).
+    - Link carrying a tag but no configured ID to compare -> allow with an
+      unverified-tag warning.
+    Network links (EarnKaro/Cuelinks/etc., non-Amazon/Flipkart hosts) pass.
+    Returns (deal, warnings).
+    """
+    deal = dict(deal)
+    allow_plain = allow_plain or bool(deal.pop("allow_plain", False))
+    warnings = []
+    if is_amazon_url(deal.get("url")):
+        merchant, param, configured = "Amazon", "tag", (amazon_tag or "").strip()
+        env_name = "AMAZON_ASSOCIATE_TAG"
+    elif is_flipkart_url(deal.get("url")):
+        merchant, param, configured = "Flipkart", "affid", (flipkart_id or "").strip()
+        env_name = "FLIPKART_AFFILIATE_ID"
+    else:
+        return deal, warnings
+
+    existing = get_query_param(deal["url"], param)
+    if existing and configured and existing != configured:
+        if not allow_plain:
+            raise ValueError(
+                f"⚠️ Ee {merchant} link lo vere affiliate tag undi. "
+                "Nenu danni silent ga marchanu — aa link tho konnapudu "
+                "commission aa tag owner ki velthundi, meeku kadu. "
+                "Mee own affiliate link pampandi, leda telisi kuda post "
+                "cheyyali ante chivarlo | PLAIN-OK add cheyandi."
+            )
+        warnings.append(
+            f"{merchant} link lo vere affiliate tag undi, meeru PLAIN-OK "
+            "icharu kabatti alane unchanu — commission meeku radu."
+        )
+    elif existing and not configured:
+        warnings.append(
+            f"{merchant} link lo affiliate tag undi kaani {env_name} set "
+            "cheyyaledu, andhuke adhi mee tag ena nenu verify cheyyalenu. "
+            f"{env_name} set chesthe prathi link check chesthanu."
+        )
+    elif not existing and configured:
+        deal["url"] = append_query_param(deal["url"], param, configured)
+    elif not existing and not configured:
+        if not allow_plain:
+            raise ValueError(
+                f"⚠️ Idhi plain {merchant} product link — affiliate tag ledu, "
+                "ee link tho evaru konna meeku commission radu. "
+                f"{env_name} env/GitHub Secrets lo pettandi (bot automatic ga "
+                "mee tag add chestundi), leda EarnKaro/Cuelinks lanti mediator "
+                "nundi mee profit/affiliate link teesukuni adhi pampandi. "
+                "Telisi kuda plain link post cheyyali ante chivarlo "
+                "| PLAIN-OK add cheyandi."
+            )
+        warnings.append(
+            f"Plain {merchant} link PLAIN-OK override tho queue chesanu — "
+            "ee link tho konnapudu meeku commission radu."
+        )
+
+    deal["merchant"] = deal.get("merchant") or merchant
+    deal["source"] = deal.get("source") or f"{merchant.lower()}-owner-link"
+    if merchant == "Amazon":
+        # Day-one Amazon deals are owner-verified links (Creators API has
+        # qualifying-sales gates); stamp when the price was verified.
+        deal["price_as_of"] = (now or datetime.now(IST)).isoformat()
+    if not deal.get("note"):
+        deal["note"] = f"{merchant} deal"
+    return deal, warnings
+
+
+def apply_amazon_tag(deal, associate_tag, now=None):
+    """Backward-compatible wrapper: append tag only if absent, never overwrite."""
+    prepared, _warnings = prepare_affiliate_deal(
+        deal, amazon_tag=associate_tag, now=now, allow_plain=True
+    )
+    return prepared
+
+
+# --------------------------------------------------------------------------
+# State (persistent JSON)
+# --------------------------------------------------------------------------
+def empty_state():
+    return {"paused": False, "queue": [], "posted_urls": [], "next_id": 1}
+
+
+class StateStore:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.state = self._load()
+
+    def _load(self):
+        if not self.path.exists():
+            return empty_state()
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"State file {self.path} chadavalemu: {exc}")
+        state = empty_state()
+        state.update({k: data.get(k, state[k]) for k in state})
+        return state
+
+    def save(self):
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(
+            json.dumps(self.state, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        tmp.replace(self.path)  # atomic on the same filesystem
+
+
+def is_duplicate(state, url):
+    norm = normalize_url(url)
+    if any(normalize_url(u) == norm for u in state.get("posted_urls", [])):
+        return True
+    return any(normalize_url(d["url"]) == norm for d in state.get("queue", []))
+
+
+def next_slot(post_times, occupied_iso, now):
+    """First configured IST slot after `now` that no queued deal occupies."""
+    occupied = set(occupied_iso)
+    for day_offset in range(0, 60):
+        day = (now + timedelta(days=day_offset)).date()
+        for hour, minute in post_times:
+            slot = datetime(day.year, day.month, day.day, hour, minute, tzinfo=IST)
+            if slot > now and slot.isoformat() not in occupied:
+                return slot
+    raise ValueError("Queue full: next 60 days slots anni nindipoyayi.")
+
+
+def add_deal(state, deal, post_times, now):
+    """Validate duplicate, assign id + schedule slot, append. Returns stored deal."""
+    if is_duplicate(state, deal["url"]):
+        raise ValueError("Ee URL already queue lo leda post ayyindi. Duplicate deal pettakandi.")
+    occupied = [d["scheduled_for"] for d in state["queue"] if d.get("scheduled_for")]
+    slot = next_slot(post_times, occupied, now)
+    stored = dict(deal)
+    stored.update(
+        id=state["next_id"],
+        created_at=now.isoformat(),
+        scheduled_for=slot.isoformat(),
+    )
+    state["next_id"] += 1
+    state["queue"].append(stored)
+    state["queue"].sort(key=lambda d: d["scheduled_for"])
+    return stored
+
+
+def select_due(state, now):
+    if state.get("paused"):
+        return []
+    due = []
+    for deal in state.get("queue", []):
+        when = deal.get("scheduled_for")
+        if when and datetime.fromisoformat(when) <= now:
+            due.append(deal)
+    return sorted(due, key=lambda d: d["scheduled_for"])
+
+
+def find_deal(state, deal_id):
+    for deal in state.get("queue", []):
+        if deal["id"] == deal_id:
+            return deal
+    return None
+
+
+def remove_deal(state, deal_id):
+    deal = find_deal(state, deal_id)
+    if deal is None:
+        return None
+    state["queue"] = [d for d in state["queue"] if d["id"] != deal_id]
+    return deal
+
+
+# --------------------------------------------------------------------------
+# Automatic deal search: Flipkart Affiliate API + affiliate-network feeds
+# (legitimate affiliate sources only — no scraping, no copying channels)
+# --------------------------------------------------------------------------
+def parse_money_value(value):
+    """Parse 299 / '₹1,299' / {'amount': 299} / {'value': '299'} -> float|None."""
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        for key in ("amount", "value", "price", "sellingPrice"):
+            if key in value:
+                return parse_money_value(value[key])
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = re.sub(r"[^0-9.]", "", str(value).replace(",", ""))
+    if not text or text == ".":
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _first_present(mapping, keys):
+    for key in keys:
+        if isinstance(mapping, dict) and mapping.get(key) not in (None, ""):
+            return mapping[key]
+    return None
+
+
+def parse_expiry(value):
+    """Parse ISO / RFC-822 / YYYY-MM-DD / epoch expiry -> aware datetime|None."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        try:
+            return datetime.fromtimestamp(float(value), tz=IST)
+        except (OverflowError, OSError, ValueError):
+            return None
+    text = str(value).strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=IST)
+    except ValueError:
+        pass
+    try:
+        parsed = parsedate_to_datetime(text)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=IST)
+    except (TypeError, ValueError):
+        return None
+
+
+def _http_get_bytes(url, headers, opener, source_label):
+    """GET bytes. Errors name the source only — never the URL or secrets."""
+    req = urllib.request.Request(url, headers=headers or {})
+    open_fn = opener or urllib.request.urlopen
+    try:
+        with open_fn(req, timeout=30) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        raise ValueError(f"{source_label} HTTP {exc.code} error vachindi.")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ValueError(f"{source_label} network error: {type(exc).__name__}")
+
+
+def append_query_param(url, key, value):
+    parts = urllib.parse.urlparse(url)
+    query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+    query[key] = value
+    return urllib.parse.urlunparse(
+        parts._replace(query=urllib.parse.urlencode(query))
+    )
+
+
+def _clean_candidate(title, price, mrp, url, image_url="", note="",
+                     source="", merchant="", expires_at=None, in_stock=True):
+    price_val = parse_money_value(price)
+    mrp_val = parse_money_value(mrp)
+    if mrp_val is not None and price_val is not None and mrp_val <= price_val:
+        mrp_val = None  # no real discount; never show a fake one
+    image = str(image_url or "").strip()
+    if image and not _is_http_url(image):
+        image = ""
+    expiry = parse_expiry(expires_at)
+    return {
+        "title": " ".join(str(title or "").split())[:200],
+        "price": price_val,
+        "mrp": mrp_val,
+        "url": str(url or "").strip(),
+        "image_url": image,
+        "note": " ".join(str(note or "").split())[:500],
+        "source": source,
+        "merchant": str(merchant or "").strip(),
+        "expires_at": expiry.isoformat() if expiry else None,
+        "in_stock": in_stock,
+    }
+
+
+def parse_flipkart_products(payload, affiliate_id):
+    """Parse Flipkart Affiliate API search payload -> candidate list.
+
+    Documented shape: {"products": [{"productBaseInfoV1": {...}}, ...]}.
+    Parsed defensively; an unexpected shape raises a clear ValueError.
+    """
+    if not isinstance(payload, dict) or not isinstance(payload.get("products"), list):
+        keys = sorted(payload.keys()) if isinstance(payload, dict) else type(payload).__name__
+        raise ValueError(
+            f"Flipkart API response shape artham kaledu (keys: {keys}). "
+            "Affiliate account/API access check cheyandi."
+        )
+    candidates = []
+    for entry in payload["products"]:
+        if not isinstance(entry, dict):
+            continue
+        info = (
+            entry.get("productBaseInfoV1")
+            or entry.get("productBaseInfo")
+            or entry.get("productInfo")
+            or entry
+        )
+        if not isinstance(info, dict):
+            continue
+        image = _first_present(info, ("imageUrl", "image_url", "image"))
+        image_urls = info.get("imageUrls") or info.get("image_urls")
+        if not image and isinstance(image_urls, dict) and image_urls:
+            def _size_key(item):
+                digits = re.sub(r"[^0-9]", "", str(item[0]))
+                return int(digits) if digits else 0
+            image = sorted(image_urls.items(), key=_size_key)[-1][1]
+        elif not image and isinstance(image_urls, list) and image_urls:
+            image = image_urls[0]
+        url = _first_present(info, ("productUrl", "product_url", "url", "link")) or ""
+        if url and affiliate_id and _is_http_url(str(url)) \
+                and not get_query_param(str(url), "affid"):
+            url = append_query_param(str(url), "affid", affiliate_id)
+        in_stock_raw = _first_present(info, ("inStock", "in_stock", "available"))
+        in_stock = in_stock_raw not in (False, "false", "False", 0, "0", "no")
+        candidates.append(_clean_candidate(
+            title=_first_present(info, ("title", "productTitle", "name")),
+            price=_first_present(info, (
+                "flipkartSpecialPrice", "flipkartSellingPrice",
+                "specialPrice", "sellingPrice", "price",
+            )),
+            mrp=_first_present(info, ("maximumRetailPrice", "mrp", "retailPrice")),
+            url=url,
+            image_url=image,
+            note="Flipkart deal",
+            source="flipkart",
+            merchant="Flipkart",
+            in_stock=in_stock,
+        ))
+    return candidates
+
+
+def fetch_flipkart_candidates(config, opener=None):
+    """Keyword search via the Flipkart Affiliate API (registered affiliates)."""
+    if not config.flipkart_configured:
+        raise ValueError(
+            "Flipkart Affiliate credentials ledu: FLIPKART_AFFILIATE_ID mariyu "
+            "FLIPKART_AFFILIATE_TOKEN env/GitHub Secrets lo pettandi "
+            "(chat lo pampoddu). Mundu Flipkart Affiliate program lo register avandi."
+        )
+    headers = {
+        "Fk-Affiliate-Id": config.flipkart_affiliate_id,
+        "Fk-Affiliate-Token": config.flipkart_affiliate_token,
+        "Accept": "application/json",
+    }
+    candidates, errors = [], []
+    for keyword in config.flipkart_keywords:
+        query = urllib.parse.urlencode({"query": keyword, "resultCount": 10})
+        try:
+            raw = _http_get_bytes(
+                f"{FLIPKART_SEARCH_URL}?{query}", headers, opener, "Flipkart API"
+            )
+            payload = json.loads(raw.decode("utf-8"))
+        except json.JSONDecodeError:
+            errors.append(f"Flipkart API '{keyword}': invalid JSON response.")
+            continue
+        except ValueError as exc:
+            errors.append(str(exc))
+            continue
+        candidates.extend(parse_flipkart_products(payload, config.flipkart_affiliate_id))
+    if errors and not candidates:
+        raise ValueError(" ".join(errors))
+    for error in errors:
+        log.warning("%s", error)
+    return candidates
+
+
+_FEED_TITLE_KEYS = ("title", "name", "product_name", "productName", "deal_title")
+_FEED_PRICE_KEYS = ("price", "sale_price", "selling_price", "offer_price",
+                    "current_price", "discounted_price")
+_FEED_MRP_KEYS = ("mrp", "old_price", "original_price", "retail_price",
+                  "maximum_retail_price", "list_price")
+_FEED_URL_KEYS = ("url", "link", "deal_url", "affiliate_url", "product_url",
+                  "tracking_url", "goto_url")
+_FEED_IMAGE_KEYS = ("image", "image_url", "imageUrl", "thumbnail", "picture")
+_FEED_MERCHANT_KEYS = ("merchant", "store", "advertiser", "brand_store", "site")
+_FEED_EXPIRY_KEYS = ("expiry", "expires_at", "expiration_date", "valid_until",
+                     "end_date", "valid_till")
+
+
+def _candidate_from_mapping(item, source):
+    merchant = _first_present(item, _FEED_MERCHANT_KEYS) or ""
+    note = _first_present(item, ("note", "description", "short_description")) or ""
+    if merchant and merchant.lower() not in str(note).lower():
+        note = f"{merchant} deal" + (f" — {note}" if note else "")
+    return _clean_candidate(
+        title=_first_present(item, _FEED_TITLE_KEYS),
+        price=_first_present(item, _FEED_PRICE_KEYS),
+        mrp=_first_present(item, _FEED_MRP_KEYS),
+        url=_first_present(item, _FEED_URL_KEYS),
+        image_url=_first_present(item, _FEED_IMAGE_KEYS),
+        note=note,
+        source=source,
+        merchant=merchant,
+        expires_at=_first_present(item, _FEED_EXPIRY_KEYS),
+        in_stock=_first_present(item, ("in_stock", "inStock", "available"))
+        not in (False, "false", "False", 0, "0", "no"),
+    )
+
+
+def _extract_json_items(payload, depth=0):
+    """Find the list of deal dicts inside common feed JSON shapes."""
+    if depth > 4:
+        return []
+    if isinstance(payload, list):
+        return [i for i in payload if isinstance(i, dict)]
+    if isinstance(payload, dict):
+        for key in ("deals", "products", "items", "results", "offers", "data", "feed"):
+            if key in payload:
+                items = _extract_json_items(payload[key], depth + 1)
+                if items:
+                    return items
+        if _first_present(payload, _FEED_TITLE_KEYS) and _first_present(payload, _FEED_URL_KEYS):
+            return [payload]
+    return []
+
+
+def _local_tag(tag):
+    return str(tag).rsplit("}", 1)[-1].lower()
+
+
+def _parse_xml_feed(raw, source):
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        raise ValueError(f"Feed XML parse avvaledu: {exc}")
+    candidates = []
+    for node in root.iter():
+        if _local_tag(node.tag) not in ("item", "entry", "offer", "product"):
+            continue
+        fields = {}
+        for child in node:
+            name = _local_tag(child.tag)
+            text = (child.text or "").strip()
+            if name == "link" and child.get("href"):
+                fields.setdefault("link", child.get("href"))
+            elif name in ("enclosure", "content", "thumbnail") and child.get("url"):
+                fields.setdefault("image", child.get("url"))
+            elif text:
+                fields.setdefault(name, text)
+        if fields:
+            candidates.append(_candidate_from_mapping(fields, source))
+    return candidates
+
+
+def parse_feed_payload(raw, source="feed"):
+    """Parse a JSON or RSS/XML affiliate feed payload -> candidate list."""
+    text = raw.decode("utf-8", errors="replace").strip() if isinstance(raw, bytes) else str(raw)
+    if text.startswith(("{", "[")):
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Feed JSON parse avvaledu: {exc}")
+        items = _extract_json_items(payload)
+        if not items:
+            raise ValueError(
+                "Feed JSON lo deals list kanipinchaledu "
+                "(deals/products/items/results/offers/data key expect chestunnanu)."
+            )
+        return [_candidate_from_mapping(item, source) for item in items]
+    if text.startswith("<"):
+        return _parse_xml_feed(raw if isinstance(raw, bytes) else text.encode(), source)
+    raise ValueError("Feed format artham kaledu: JSON leda RSS/XML feed URL ivvandi.")
+
+
+def _feed_headers(config):
+    headers = {"Accept": "application/json, application/rss+xml, application/xml, text/xml"}
+    raw = config.deal_feed_auth_header
+    if raw:
+        if ":" in raw:
+            name, value = raw.split(":", 1)
+            headers[name.strip()] = value.strip()
+        else:
+            headers["Authorization"] = raw
+    return headers
+
+
+def fetch_feed_candidates(config, opener=None):
+    """Fetch every DEAL_FEED_URLS feed (network feeds the owner joined)."""
+    if not config.deal_feed_urls:
+        raise ValueError(
+            "DEAL_FEED_URLS ledu. EarnKaro/Cuelinks/Admitad lanti free "
+            "affiliate network lo join ayyi, vallu ichina JSON/RSS feed URL ni "
+            "env/GitHub Secrets lo pettandi (chat lo secret pampoddu)."
+        )
+    candidates, errors = [], []
+    for index, url in enumerate(config.deal_feed_urls, start=1):
+        label = f"Deal feed #{index}"
+        try:
+            raw = _http_get_bytes(url, _feed_headers(config), opener, label)
+            candidates.extend(parse_feed_payload(raw, source=f"feed{index}"))
+        except ValueError as exc:
+            errors.append(str(exc))
+    if errors and not candidates:
+        raise ValueError(" ".join(errors))
+    for error in errors:
+        log.warning("%s", error)
+    return candidates
+
+
+def rank_candidates(candidates):
+    """Best first: highest discount %, then lowest price."""
+    return sorted(
+        candidates,
+        key=lambda c: (-discount_percent(c.get("price") or 0, c.get("mrp")),
+                       c.get("price") or 0),
+    )
+
+
+def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
+                       dry_run=False, limit=5, amazon_tag="", flipkart_id=""):
+    """Filter/dedupe/rank candidates and queue the best into IST slots.
+
+    Returns a report dict. In dry-run the state is not mutated.
+    """
+    report = {
+        "seen": len(candidates), "filtered": 0, "expired": 0,
+        "invalid": 0, "duplicates": 0, "queued": 0, "selected": [],
+        "affiliate_blocked": 0, "warnings": [],
+    }
+    eligible = []
+    for cand in candidates:
+        expiry = parse_expiry(cand.get("expires_at"))
+        if expiry and expiry <= now:
+            report["expired"] += 1
+            report["filtered"] += 1
+            continue
+        if cand.get("in_stock") is False:
+            report["filtered"] += 1
+            continue
+        price = cand.get("price")
+        if price is None or price <= 0 or price > max_price_inr:
+            report["filtered"] += 1
+            continue
+        try:
+            deal = validate_deal(cand.get("title"), price, cand.get("mrp"),
+                                 cand.get("url"), cand.get("image_url") or "")
+        except ValueError:
+            report["invalid"] += 1
+            report["filtered"] += 1
+            continue
+        deal["note"] = cand.get("note") or ""
+        deal["source"] = cand.get("source") or ""
+        deal["merchant"] = cand.get("merchant") or ""
+        deal["expires_at"] = cand.get("expires_at")
+        deal["fetched_at"] = now.isoformat()
+        try:
+            deal, warnings = prepare_affiliate_deal(
+                deal, amazon_tag=amazon_tag, flipkart_id=flipkart_id, now=now
+            )
+        except ValueError as exc:
+            # Plain/foreign-tag Amazon/Flipkart feed link: earns nothing
+            # for the owner, so it is never queued automatically.
+            report["affiliate_blocked"] += 1
+            report["filtered"] += 1
+            report["warnings"].append(f"{deal['title']}: {exc}")
+            continue
+        report["warnings"].extend(warnings)
+        eligible.append(deal)
+
+    seen_urls = set()
+    for deal in rank_candidates(eligible):
+        norm = normalize_url(deal["url"])
+        if norm in seen_urls or is_duplicate(state, deal["url"]):
+            report["duplicates"] += 1
+            continue
+        seen_urls.add(norm)
+        if len(report["selected"]) >= limit:
+            report["filtered"] += 1
+            continue
+        if dry_run:
+            report["selected"].append(deal)
+        else:
+            stored = add_deal(state, deal, post_times, now)
+            report["selected"].append(stored)
+            report["queued"] += 1
+    if dry_run:
+        report["queued"] = 0
+    return report
+
+
+def fetch_deals(config, store, opener=None, dry_run=False, now=None, limit=None):
+    """Fetch from configured affiliate sources and queue the best deals."""
+    now = now or datetime.now(IST)
+    if not config.fetch_configured:
+        raise ValueError(
+            "Automatic search ki source ledu Guruvu garu: Flipkart Affiliate "
+            "credentials (FLIPKART_AFFILIATE_ID + FLIPKART_AFFILIATE_TOKEN) "
+            "leda affiliate network feed (DEAL_FEED_URLS) env/GitHub Secrets lo "
+            "pettandi. Credentials lekunda bot anni shopping sites ni magic ga "
+            "search cheyyaledu. Secrets chat lo pampoddu."
+        )
+    candidates, errors, sources = [], [], []
+    if config.flipkart_configured:
+        try:
+            found = fetch_flipkart_candidates(config, opener=opener)
+            candidates.extend(found)
+            sources.append(f"Flipkart Affiliate API ({len(found)} candidates)")
+        except ValueError as exc:
+            errors.append(str(exc))
+    if config.deal_feed_urls:
+        try:
+            found = fetch_feed_candidates(config, opener=opener)
+            candidates.extend(found)
+            sources.append(f"Affiliate feed(s) ({len(found)} candidates)")
+        except ValueError as exc:
+            errors.append(str(exc))
+    if errors and not sources:
+        raise ValueError(" ".join(errors))
+    report = process_candidates(
+        store.state, candidates, config.post_times, now,
+        max_price_inr=config.max_price_inr, dry_run=dry_run,
+        limit=limit or config.fetch_max_queue,
+        amazon_tag=config.amazon_associate_tag,
+        flipkart_id=config.flipkart_affiliate_id,
+    )
+    report["sources"] = sources
+    report["errors"] = errors
+    report["dry_run"] = dry_run
+    if not dry_run and report["queued"]:
+        store.save()
+    return report
+
+
+def format_fetch_report(report):
+    lines = [
+        "🔎 <b>Deal fetch report</b>" + (" (dry-run, queue cheyyaledu)" if report.get("dry_run") else ""),
+        f"Sources: {'; '.join(report.get('sources') or ['-'])}",
+        f"Seen: {report['seen']} | Filtered: {report['filtered']} "
+        f"(expired {report['expired']}, invalid {report['invalid']}, "
+        f"affiliate-blocked {report.get('affiliate_blocked', 0)}) | "
+        f"Duplicates: {report['duplicates']} | Queued: {report['queued']}",
+    ]
+    for deal in report.get("selected", []):
+        pct = discount_percent(deal["price"], deal.get("mrp"))
+        suffix = f" ({pct}% OFF)" if pct else ""
+        lines.append(f"• {html.escape(deal['title'])} — {_money(deal['price'])}{suffix}")
+    for warning in report.get("warnings", []):
+        lines.append(f"⚠️ {html.escape(warning)}")
+    for error in report.get("errors", []):
+        lines.append(f"⚠️ {html.escape(error)}")
+    return "\n".join(lines)
+
+
+def prune_expired(state, now):
+    """Remove queued deals whose offer expiry has passed. Returns removed."""
+    removed = []
+    kept = []
+    for deal in state.get("queue", []):
+        expiry = parse_expiry(deal.get("expires_at"))
+        if expiry and expiry <= now:
+            removed.append(deal)
+        else:
+            kept.append(deal)
+    state["queue"] = kept
+    return removed
+
+
+# --------------------------------------------------------------------------
+# Ad-video brief (JkEditalz Instagram/YouTube -> Telegram funnel)
+# --------------------------------------------------------------------------
+def next_queued_deal(state):
+    queue = sorted(state.get("queue", []), key=lambda d: d.get("scheduled_for") or "")
+    return queue[0] if queue else None
+
+
+def generate_ad_brief(deal, channel_link=""):
+    """Reusable advertisement-video script brief for one queued deal."""
+    pct = discount_percent(deal["price"], deal.get("mrp"))
+    price_line = _money(deal["price"])
+    if deal.get("mrp") and pct:
+        price_line += f" (MRP {_money(deal['mrp'])}, {pct}% OFF)"
+    as_of = deal.get("fetched_at") or deal.get("created_at") or "ippudu"
+    link = channel_link.strip() or "[Telegram channel link ikkada pettandi]"
+    return "\n".join([
+        "🎬 AD VIDEO BRIEF — Telegram deals funnel",
+        f"Product: {deal['title']}",
+        f"Price: {price_line}  (price check time: {as_of}; video pette mundu malli check cheyandi)",
+        f"Buy link (Telegram post lo): {deal['url']}",
+        "",
+        "Script (15-30 seconds, Telugu):",
+        f"0-3s HOOK: \"Guruvu garu, {deal['title']} intha takkuva price ki chusara?\"",
+        "3-12s USE DEMO: Product em pani chestundo real ga chupinchandi "
+        "(chethilo pattukuni use chesi chupinchandi, fake demo vaddu).",
+        f"12-20s PRICE: \"Ippudu {price_line} matrame. Offer eppudaina marochu, "
+        "konemundu price check cheyandi.\"",
+        f"20-30s CTA: \"Full deal link mana Telegram channel lo undi. "
+        f"Bio lo link undi, join ayyi roju best deals chudandi: {link}\"",
+        "",
+        "Caption/disclosure (pakka pettandi):",
+        "#ad — Ee video lo product link affiliate link undochu. "
+        "Meeru konnapudu naaku chinna commission ravochu, meeku extra cost undadu.",
+        "Rules: Fake MRP/discount cheppakandi. Expire ayina offer video cheyyakandi. "
+        "Price marithe video delete/update cheyandi.",
+    ])
+
+
+# --------------------------------------------------------------------------
+# Telegram Bot API client (urllib; injectable opener for tests)
+# --------------------------------------------------------------------------
+class TelegramError(Exception):
+    pass
+
+
+class TelegramAPI:
+    def __init__(self, token, opener=None, timeout=35):
+        self._token = token
+        self._opener = opener or urllib.request.urlopen
+        self._timeout = timeout
+
+    def call(self, method, params=None):
+        url = f"https://api.telegram.org/bot{self._token}/{method}"
+        data = json.dumps(params or {}).encode("utf-8")
+        req = urllib.request.Request(
+            url, data=data, headers={"Content-Type": "application/json"}
+        )
+        try:
+            with self._opener(req, timeout=self._timeout) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            # Never log the URL: it contains the token.
+            detail = ""
+            try:
+                detail = json.loads(exc.read().decode("utf-8")).get("description", "")
+            except Exception:
+                pass
+            raise TelegramError(f"Telegram {method} HTTP {exc.code}: {detail}")
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise TelegramError(f"Telegram {method} network error: {type(exc).__name__}")
+        except json.JSONDecodeError:
+            raise TelegramError(f"Telegram {method}: invalid JSON response")
+        if not payload.get("ok"):
+            raise TelegramError(
+                f"Telegram {method} failed: {payload.get('description', 'unknown error')}"
+            )
+        return payload.get("result")
+
+    def send_message(self, chat_id, text, reply_markup=None):
+        params = {
+            "chat_id": chat_id,
+            "text": text[:4096],
+            "parse_mode": "HTML",
+            "disable_web_page_preview": False,
+        }
+        if reply_markup:
+            params["reply_markup"] = reply_markup
+        return self.call("sendMessage", params)
+
+    def send_photo(self, chat_id, photo_url, caption, reply_markup=None):
+        params = {
+            "chat_id": chat_id,
+            "photo": photo_url,
+            "caption": caption[:1024],
+            "parse_mode": "HTML",
+        }
+        if reply_markup:
+            params["reply_markup"] = reply_markup
+        return self.call("sendPhoto", params)
+
+    def approve_join_request(self, chat_id, user_id):
+        return self.call(
+            "approveChatJoinRequest", {"chat_id": chat_id, "user_id": user_id}
+        )
+
+    def get_updates(self, offset, timeout):
+        return self.call(
+            "getUpdates",
+            {
+                "offset": offset,
+                "timeout": timeout,
+                "allowed_updates": ["message", "chat_join_request"],
+            },
+        )
+
+
+# --------------------------------------------------------------------------
+# Posting
+# --------------------------------------------------------------------------
+def post_deal(api, config, deal):
+    text = format_deal(deal, config.disclosure)
+    if deal.get("image_url"):
+        api.send_photo(config.channel_id, deal["image_url"], text, buy_keyboard(deal))
+    else:
+        api.send_message(config.channel_id, text, buy_keyboard(deal))
+
+
+def post_due_deals(api, config, store, now=None):
+    """Post all due deals. Returns list of posted deal ids."""
+    now = now or datetime.now(IST)
+    expired = prune_expired(store.state, now)
+    if expired:
+        log.info("Expire ayina %s deal(s) queue nundi teesesanu (post cheyyaledu).",
+                 len(expired))
+        store.save()
+    posted = []
+    for deal in select_due(store.state, now):
+        try:
+            post_deal(api, config, deal)
+        except TelegramError as exc:
+            # Keep it queued for the next run; stop so order is preserved.
+            log.error("Deal %s post avvaledu: %s", deal["id"], exc)
+            break
+        remove_deal(store.state, deal["id"])
+        store.state["posted_urls"].append(deal["url"])
+        posted.append(deal["id"])
+        log.info("Deal %s post ayyindi: %s", deal["id"], deal["title"])
+        store.save()
+    return posted
+
+
+# --------------------------------------------------------------------------
+# Join requests (auto-approve)
+# --------------------------------------------------------------------------
+def _channel_matches(config_channel, chat):
+    if not config_channel:
+        return True
+    if str(chat.get("id")) == str(config_channel):
+        return True
+    username = (chat.get("username") or "").lower()
+    return bool(username) and config_channel.lstrip("@").lower() == username
+
+
+def handle_join_request(api, config, update):
+    """Approve a join request for our channel. Returns True if approved."""
+    req = update.get("chat_join_request") or {}
+    chat = req.get("chat") or {}
+    user = req.get("from") or {}
+    if not config.auto_approve:
+        log.info("Auto-approve OFF; join request approve cheyyaledu.")
+        return False
+    if not _channel_matches(config.channel_id, chat):
+        log.warning("Vere chat join request ignore chesanu (chat id %s).", chat.get("id"))
+        return False
+    # Welcome DM first: user_chat_id is usable while the request is pending.
+    if config.welcome_text and req.get("user_chat_id"):
+        try:
+            api.send_message(req["user_chat_id"], html.escape(config.welcome_text))
+        except TelegramError as exc:
+            log.warning("Welcome message vellaledu: %s", exc)
+    api.approve_join_request(chat["id"], user["id"])
+    log.info("Join request approve ayyindi: user %s", user.get("id"))
+    return True
+
+
+# --------------------------------------------------------------------------
+# Owner commands
+# --------------------------------------------------------------------------
+HELP_TEXT = (
+    "🛍️ <b>Shopping Deals Bot</b>\n\n"
+    "Owner commands:\n"
+    "/add Title | price | MRP leda - | buy URL | image URL leda - | note\n"
+    "/queue — queue lo unna deals\n"
+    "/preview ID — deal ela kanipistundo chudandi\n"
+    "/postnow ID — ippude post cheyandi\n"
+    "/remove ID — queue nundi teeseyandi\n"
+    "/pause — auto-posting aapandi\n"
+    "/resume — auto-posting malli start cheyandi\n"
+    "/status — bot status\n"
+    "/fetch — affiliate sources nundi automatic ga deals search chesi queue cheyandi\n"
+    "/adbrief [ID] — ad video script brief (ID ivvakapothe next deal)"
+)
+OWNER_COMMANDS = {"/add", "/queue", "/preview", "/postnow", "/remove",
+                  "/pause", "/resume", "/status", "/fetch", "/adbrief"}
+
+
+def is_owner(config, user_id):
+    return bool(config.owner_id) and int(user_id or 0) == config.owner_id
+
+
+def _deal_id_arg(text):
+    parts = text.split()
+    if len(parts) != 2:
+        raise ValueError("Deal ID ivvandi, example: /preview 3")
+    try:
+        return int(parts[1])
+    except ValueError:
+        raise ValueError("Deal ID number ga undali.")
+
+
+def handle_message(api, config, store, update, now=None, opener=None):
+    """Handle one message update. Returns a short action string (for tests/logs)."""
+    now = now or datetime.now(IST)
+    msg = update.get("message") or {}
+    chat_id = (msg.get("chat") or {}).get("id")
+    user_id = (msg.get("from") or {}).get("id")
+    text = (msg.get("text") or "").strip()
+    if not chat_id or not text.startswith("/"):
+        return "ignored"
+    command = text.split()[0].split("@")[0].lower()
+
+    if command in ("/start", "/help"):
+        api.send_message(chat_id, HELP_TEXT if is_owner(config, user_id)
+                         else "🛍️ Shopping deals kosam mana channel join avandi!")
+        return "help"
+
+    if command not in OWNER_COMMANDS:
+        return "ignored"
+    if not is_owner(config, user_id):
+        api.send_message(chat_id, "⛔ Ee command owner matrame use cheyyagalaru.")
+        log.warning("Unauthorized command %s from user %s", command, user_id)
+        return "unauthorized"
+
+    try:
+        if command == "/add":
+            parsed, affiliate_warnings = prepare_affiliate_deal(
+                parse_add_command(text),
+                amazon_tag=config.amazon_associate_tag,
+                flipkart_id=config.flipkart_affiliate_id,
+                now=now,
+            )
+            deal = add_deal(store.state, parsed, config.post_times, now)
+            store.save()
+            when = datetime.fromisoformat(deal["scheduled_for"])
+            api.send_message(
+                chat_id,
+                f"✅ Deal #{deal['id']} queue lo pettanu.\n"
+                f"🕐 Post time: {when:%d %b %Y, %I:%M %p} IST\n"
+                f"/preview {deal['id']} tho chudandi, /postnow {deal['id']} tho ippude post cheyandi."
+                + "".join(f"\n⚠️ {html.escape(w)}" for w in affiliate_warnings),
+            )
+            return "added"
+        if command == "/queue":
+            queue = store.state["queue"]
+            if not queue:
+                api.send_message(chat_id, "Queue empty undi. /add tho deal pettandi.")
+            else:
+                lines = ["📋 <b>Queue</b>"]
+                for d in queue:
+                    when = datetime.fromisoformat(d["scheduled_for"])
+                    lines.append(
+                        f"#{d['id']} — {html.escape(d['title'])} — {_money(d['price'])}"
+                        f" — {when:%d %b %I:%M %p} IST"
+                    )
+                api.send_message(chat_id, "\n".join(lines))
+            return "queue"
+        if command == "/preview":
+            deal = find_deal(store.state, _deal_id_arg(text))
+            if deal is None:
+                api.send_message(chat_id, "Aa ID tho deal queue lo ledu.")
+                return "not-found"
+            text_out = format_deal(deal, config.disclosure)
+            if deal.get("image_url"):
+                api.send_photo(chat_id, deal["image_url"], text_out, buy_keyboard(deal))
+            else:
+                api.send_message(chat_id, text_out, buy_keyboard(deal))
+            return "preview"
+        if command == "/postnow":
+            deal = find_deal(store.state, _deal_id_arg(text))
+            if deal is None:
+                api.send_message(chat_id, "Aa ID tho deal queue lo ledu.")
+                return "not-found"
+            post_deal(api, config, deal)
+            remove_deal(store.state, deal["id"])
+            store.state["posted_urls"].append(deal["url"])
+            store.save()
+            api.send_message(chat_id, f"✅ Deal #{deal['id']} channel lo post ayyindi.")
+            return "posted"
+        if command == "/remove":
+            deal = remove_deal(store.state, _deal_id_arg(text))
+            if deal is None:
+                api.send_message(chat_id, "Aa ID tho deal queue lo ledu.")
+                return "not-found"
+            store.save()
+            api.send_message(chat_id, f"🗑️ Deal #{deal['id']} queue nundi teesesanu.")
+            return "removed"
+        if command == "/pause":
+            store.state["paused"] = True
+            store.save()
+            api.send_message(chat_id, "⏸️ Auto-posting pause chesanu. /resume tho malli start cheyandi.")
+            return "paused"
+        if command == "/resume":
+            store.state["paused"] = False
+            store.save()
+            api.send_message(chat_id, "▶️ Auto-posting resume chesanu.")
+            return "resumed"
+        if command == "/status":
+            times = ", ".join(f"{h:02d}:{m:02d}" for h, m in config.post_times)
+            api.send_message(
+                chat_id,
+                f"📊 <b>Status</b>\n"
+                f"Queue: {len(store.state['queue'])} deals\n"
+                f"Post ayinavi: {len(store.state['posted_urls'])}\n"
+                f"Auto-posting: {'PAUSED' if store.state['paused'] else 'ON'}\n"
+                f"Auto-approve: {'ON' if config.auto_approve else 'OFF'}\n"
+                f"Post times (IST): {times}\n"
+                f"Auto-search: {'ON' if config.fetch_configured else 'OFF (credentials ledu)'}"
+                f" | Max price: {_money(config.max_price_inr)}",
+            )
+            return "status"
+        if command == "/fetch":
+            report = fetch_deals(config, store, opener=opener, now=now)
+            api.send_message(chat_id, format_fetch_report(report))
+            return "fetched"
+        if command == "/adbrief":
+            parts = text.split()
+            if len(parts) == 2:
+                deal = find_deal(store.state, _deal_id_arg(text))
+            else:
+                deal = next_queued_deal(store.state)
+            if deal is None:
+                api.send_message(chat_id, "Queue empty undi. Mundu /add leda /fetch tho deal pettandi.")
+                return "not-found"
+            api.send_message(
+                chat_id,
+                html.escape(generate_ad_brief(deal, config.telegram_channel_link)),
+            )
+            return "adbrief"
+    except ValueError as exc:
+        api.send_message(chat_id, f"⚠️ {html.escape(str(exc))}")
+        return "error"
+    except TelegramError as exc:
+        log.error("Command %s fail ayyindi: %s", command, exc)
+        api.send_message(chat_id, "⚠️ Telegram error vachindi. Channel admin permission check cheyandi.")
+        return "error"
+    return "ignored"
+
+
+def handle_update(api, config, store, update, now=None):
+    if "chat_join_request" in update:
+        try:
+            return "approved" if handle_join_request(api, config, update) else "skipped"
+        except TelegramError as exc:
+            log.error("Join request approve avvaledu: %s", exc)
+            return "error"
+    return handle_message(api, config, store, update, now=now)
+
+
+# --------------------------------------------------------------------------
+# Run modes
+# --------------------------------------------------------------------------
+def run_poll(api, config, store):
+    """24/7 mode: commands + auto-approve + scheduled posting."""
+    config.require("bot_token", "owner_id", "channel_id")
+    log.info("Polling start ayyindi. Channel: %s", config.channel_id)
+    offset = 0
+    last_fetch = None
+    while True:
+        try:
+            if config.fetch_configured and config.fetch_interval_hours > 0:
+                now = datetime.now(IST)
+                if last_fetch is None or (
+                    now - last_fetch
+                ).total_seconds() >= config.fetch_interval_hours * 3600:
+                    last_fetch = now
+                    try:
+                        report = fetch_deals(config, store, now=now)
+                        log.info(
+                            "Auto-fetch: seen=%s queued=%s duplicates=%s filtered=%s",
+                            report["seen"], report["queued"],
+                            report["duplicates"], report["filtered"],
+                        )
+                    except ValueError as exc:
+                        log.warning("Auto-fetch avvaledu: %s", exc)
+            post_due_deals(api, config, store)
+            updates = api.get_updates(offset, config.poll_timeout)
+            for update in updates or []:
+                offset = max(offset, int(update.get("update_id", 0)) + 1)
+                handle_update(api, config, store, update)
+        except TelegramError as exc:
+            log.error("%s — 5 seconds lo retry chesthanu.", exc)
+            time.sleep(5)
+        except KeyboardInterrupt:
+            log.info("Bot aapesanu.")
+            return 0
+
+
+def run_post_due(api, config, store):
+    """One-shot mode for GitHub Actions / cron. No auto-approve here."""
+    config.require("bot_token", "channel_id")
+    posted = post_due_deals(api, config, store)
+    log.info("post-due complete: %s deal(s) post ayyayi.", len(posted))
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Telegram shopping-deals bot")
+    sub = parser.add_subparsers(dest="mode")
+    sub.add_parser("poll", help="24/7: commands + auto-approve + scheduled posts")
+    sub.add_parser("post-due", help="One-shot: post due queued deals, then exit")
+    add = sub.add_parser("add-deal", help="Add a deal to the queue file (no bot run)")
+    add.add_argument("--title", required=True)
+    add.add_argument("--price", required=True)
+    add.add_argument("--mrp", default="-")
+    add.add_argument("--url", required=True)
+    add.add_argument("--image-url", default="-")
+    add.add_argument("--note", default="")
+    add.add_argument("--allow-plain", action="store_true",
+                     help="Plain Amazon/Flipkart link (no affiliate tag) ayina queue cheyandi")
+    sub.add_parser("check-config", help="Check env vars without printing secrets")
+    fetch = sub.add_parser(
+        "fetch-deals",
+        help="Search affiliate sources (Flipkart API / network feeds) and queue deals",
+    )
+    fetch.add_argument("--dry-run", action="store_true",
+                       help="Print candidates only; queue/post cheyyadu")
+    fetch.add_argument("--limit", type=int, default=None,
+                       help="Max deals queue cheyyali (default FETCH_MAX_QUEUE)")
+    brief = sub.add_parser("ad-brief", help="Print ad-video script brief for a queued deal")
+    brief.add_argument("--id", type=int, default=None,
+                       help="Deal ID (ivvakapothe next queued deal)")
+    args = parser.parse_args(argv)
+    mode = args.mode or "poll"
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+    try:
+        config = Config.from_env()
+        store = StateStore(config.state_file)
+        if mode == "check-config":
+            config.require("bot_token", "owner_id", "channel_id")
+            print("Config OK. Token set undi (print cheyyanu).")
+            print(f"Channel: {config.channel_id}")
+            print("Post times IST:", ", ".join(f"{h:02d}:{m:02d}" for h, m in config.post_times))
+            print(f"Queue lo {len(store.state['queue'])} deal(s) unnayi.")
+            print("Flipkart Affiliate API:", "set undi" if config.flipkart_configured else "ledu")
+            print(f"Affiliate feed URLs: {len(config.deal_feed_urls)}")
+            print(f"Max price: {_money(config.max_price_inr)} | Keywords: {', '.join(config.flipkart_keywords)}")
+            return 0
+        if mode == "fetch-deals":
+            report = fetch_deals(config, store, dry_run=args.dry_run, limit=args.limit)
+            # Plain text for terminal: strip Telegram HTML tags.
+            print(re.sub(r"</?[a-z]+>", "", format_fetch_report(report)))
+            return 0
+        if mode == "ad-brief":
+            deal = (find_deal(store.state, args.id) if args.id is not None
+                    else next_queued_deal(store.state))
+            if deal is None:
+                print("Error: Queue lo deal ledu. Mundu add-deal leda fetch-deals run cheyandi.",
+                      file=sys.stderr)
+                return 2
+            print(generate_ad_brief(deal, config.telegram_channel_link))
+            return 0
+        if mode == "add-deal":
+            deal = validate_deal(args.title, args.price, args.mrp, args.url, args.image_url)
+            deal["note"] = args.note.strip()
+            deal, affiliate_warnings = prepare_affiliate_deal(
+                deal,
+                amazon_tag=config.amazon_associate_tag,
+                flipkart_id=config.flipkart_affiliate_id,
+                allow_plain=args.allow_plain,
+            )
+            for warning in affiliate_warnings:
+                print(f"Warning: {warning}")
+            stored = add_deal(store.state, deal, config.post_times, datetime.now(IST))
+            store.save()
+            print(f"Deal #{stored['id']} queue lo pettanu. Post time: {stored['scheduled_for']}")
+            return 0
+        api = TelegramAPI(config.bot_token)
+        if mode == "post-due":
+            return run_post_due(api, config, store)
+        return run_poll(api, config, store)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
