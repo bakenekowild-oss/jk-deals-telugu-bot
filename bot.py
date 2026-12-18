@@ -323,7 +323,7 @@ def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
         "",
         f"👉 <b>BUY NOW:</b> {html.escape(deal['url'])}",
         "",
-        "⏰ Stock takkuva! Price perigipoye mundu grab cheyandi!",
+        "⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!",
         "👥 Friends ki share cheyandi, vallu kuda save chestharu!",
         "#JKDealsTelugu #LootDeal #ad",
     ]
@@ -1290,7 +1290,7 @@ GROQ_SYSTEM_PROMPT = (
     "✅ Ivvala Price: ₹<price> matrame! (<discount>% OFF)\n"
     "🛒 <merchant> lo available\n\n"
     "👉 BUY NOW: {BUY_LINK}\n\n"
-    "⏰ Stock takkuva! Price perigipoye mundu grab cheyandi!\n"
+    "⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!\n"
     "👥 Friends ki share cheyandi, vallu kuda save chestharu!\n"
     "#JKDealsTelugu #LootDeal #ad\n"
     "STRICT RULES: Use ONLY the price, MRP, discount, title and merchant "
@@ -1307,6 +1307,8 @@ def _groq_output_ok(text, deal):
         return False
     if "#ad" not in text or "LOOT DEAL ALERT" not in text:
         return False
+    if "stock takkuva" in text.lower() or "low stock" in text.lower():
+        return False  # unverified stock claim -> reject, use template
     allowed = {int(deal["price"])}
     if deal.get("mrp"):
         allowed.add(int(deal["mrp"]))
