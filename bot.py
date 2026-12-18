@@ -15,7 +15,11 @@ Automatic deal search (fetch-deals) uses only legitimate, free affiliate
 sources: the Flipkart Affiliate API (registered affiliates) and/or free
 affiliate-network feeds the owner joins (EarnKaro/Cuelinks/Admitad style
 JSON/RSS). It never scrapes Flipkart/Amazon and never copies other channels.
-Amazon automatic search is NOT promised on day one: the Amazon Creators API
+Cuelinks V3 API (free publisher account) discovers live offers and converts
+product URLs to tracked affiliate links; only affiliated=true links queue.
+Groq AI (free tier, optional) rewrites the Telegram message in trendy Telugu
+Roman; without it a built-in template is used. Both run on GitHub Actions,
+so no Muse quota is used. Amazon automatic search is NOT promised: the Amazon Creators API
 (replacing PA-API 5) needs Associates enrollment plus qualifying-sales gates.
 Until then Amazon deals come from owner-sent links via /add, with the owner's
 Associate tag appended when configured and a price-as-of disclosure.
@@ -52,6 +56,16 @@ DEFAULT_FLIPKART_KEYWORDS = (
     "usb fan,kitchen gadget,mobile holder,charging cable,storage organizer"
 )
 FLIPKART_SEARCH_URL = "https://affiliate-api.flipkart.net/affiliate/1.0/search.json"
+CUELINKS_BASE_URL = "https://developers.cuelinks.com/pub_api/v3"
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+BUY_LINK_PLACEHOLDER = "{BUY_LINK}"
+# All deal categories the channel covers (instruments, gadgets, tools,
+# music, home, fashion, mobile accessories, everything genuine).
+DEAL_CATEGORIES = (
+    "instruments", "gadgets", "tools", "music", "home", "fashion",
+    "mobile accessories", "electronics", "kitchen", "beauty",
+)
 
 
 # --------------------------------------------------------------------------
@@ -79,6 +93,11 @@ class Config:
     fetch_interval_hours: float = 6.0
     telegram_channel_link: str = ""
     amazon_associate_tag: str = ""
+    # Cuelinks + Groq free external automation (secrets via env only)
+    cuelinks_api_key: str = ""
+    cuelinks_keywords: list = field(default_factory=list)
+    groq_api_key: str = ""
+    groq_model: str = DEFAULT_GROQ_MODEL
 
     @classmethod
     def from_env(cls, env=None):
@@ -125,6 +144,14 @@ class Config:
             fetch_interval_hours=max(0.0, fetch_interval),
             telegram_channel_link=(env.get("TELEGRAM_CHANNEL_LINK") or "").strip(),
             amazon_associate_tag=(env.get("AMAZON_ASSOCIATE_TAG") or "").strip(),
+            cuelinks_api_key=(env.get("CUELINKS_API_KEY") or "").strip(),
+            cuelinks_keywords=[
+                k.strip()
+                for k in (env.get("CUELINKS_KEYWORDS") or "").split(",")
+                if k.strip()
+            ],
+            groq_api_key=(env.get("GROQ_API_KEY") or "").strip(),
+            groq_model=(env.get("GROQ_MODEL") or "").strip() or DEFAULT_GROQ_MODEL,
         )
 
     @property
@@ -132,8 +159,17 @@ class Config:
         return bool(self.flipkart_affiliate_id and self.flipkart_affiliate_token)
 
     @property
+    def cuelinks_configured(self):
+        return bool(self.cuelinks_api_key)
+
+    @property
+    def groq_configured(self):
+        return bool(self.groq_api_key)
+
+    @property
     def fetch_configured(self):
-        return self.flipkart_configured or bool(self.deal_feed_urls)
+        return (self.cuelinks_configured or self.flipkart_configured
+                or bool(self.deal_feed_urls))
 
     def require(self, *names):
         missing = [n for n in names if not getattr(self, n)]
@@ -245,17 +281,33 @@ def _money(value):
 
 
 def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
-    """Telugu Roman deal post, Telegram HTML parse mode. Title/note escaped."""
-    lines = [f"🛍️ <b>{html.escape(deal['title'])}</b>", ""]
-    mrp = deal.get("mrp")
-    pct = discount_percent(deal["price"], mrp)
-    if mrp and pct:
+    """Trendy LOOT DEAL ALERT post, Telegram HTML. Title/note escaped.
+
+    This is also the fallback when Groq AI is absent or fails — the post
+    never depends on an AI call succeeding.
+    """
+    if deal.get("message_text"):
+        return deal["message_text"]
+    pct = discount_percent(deal["price"], deal.get("mrp"))
+    lines = [
+        "🚨 <b>LOOT DEAL ALERT</b> 🚨",
+        "",
+        f"🔥 <b>{html.escape(deal['title'])}</b> 🔥",
+    ]
+    note = " ".join(str(deal.get("note") or "").split())
+    lines.append(f"✨ {html.escape(note[:300])}" if note
+                 else "✨ Daily use ki super useful deal!")
+    lines.append("")
+    if deal.get("mrp") and pct:
+        lines.append(f"💸 MRP: <s>{_money(deal['mrp'])}</s>")
         lines.append(
-            f"💰 Price: <b>{_money(deal['price'])}</b>  "
-            f"<s>{_money(mrp)}</s>  ({pct}% OFF)"
+            f"✅ <b>Ivvala Price: {_money(deal['price'])} matrame!</b> ({pct}% OFF)"
         )
     else:
-        lines.append(f"💰 Price: <b>{_money(deal['price'])}</b>")
+        lines.append(f"✅ <b>Ivvala Price: {_money(deal['price'])} matrame!</b>")
+    merchant = " ".join(str(deal.get("merchant") or "").split())
+    if merchant:
+        lines.append(f"🛒 {html.escape(merchant)} lo available")
     as_of_raw = deal.get("price_as_of") or deal.get("fetched_at")
     if as_of_raw:
         try:
@@ -267,10 +319,14 @@ def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
             )
         except ValueError:
             pass
-    note = " ".join(str(deal.get("note") or "").split())
-    if note:
-        lines += ["", html.escape(note[:500])]
-    lines += ["", "👇 Kindha Buy button tap chesi konandi. Price/offer marochu, konemundu okasari check cheyandi."]
+    lines += [
+        "",
+        f"👉 <b>BUY NOW:</b> {html.escape(deal['url'])}",
+        "",
+        "⏰ Stock takkuva! Price perigipoye mundu grab cheyandi!",
+        "👥 Friends ki share cheyandi, vallu kuda save chestharu!",
+        "#JKDealsTelugu #LootDeal #ad",
+    ]
     if disclosure:
         lines += ["", f"<i>{html.escape(disclosure)}</i>"]
     return "\n".join(lines)
@@ -580,7 +636,8 @@ def append_query_param(url, key, value):
 
 
 def _clean_candidate(title, price, mrp, url, image_url="", note="",
-                     source="", merchant="", expires_at=None, in_stock=True):
+                     source="", merchant="", expires_at=None, in_stock=True,
+                     category="", require_discount=False):
     price_val = parse_money_value(price)
     mrp_val = parse_money_value(mrp)
     if mrp_val is not None and price_val is not None and mrp_val <= price_val:
@@ -600,6 +657,8 @@ def _clean_candidate(title, price, mrp, url, image_url="", note="",
         "merchant": str(merchant or "").strip(),
         "expires_at": expiry.isoformat() if expiry else None,
         "in_stock": in_stock,
+        "category": " ".join(str(category or "").split()),
+        "require_discount": bool(require_discount),
     }
 
 
@@ -857,6 +916,11 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         if cand.get("in_stock") is False:
             report["filtered"] += 1
             continue
+        if cand.get("require_discount") and not discount_percent(
+                cand.get("price") or 0, cand.get("mrp")):
+            # Check-before-post: no genuine discount, no post.
+            report["filtered"] += 1
+            continue
         price = cand.get("price")
         if price is None or price <= 0 or price > max_price_inr:
             report["filtered"] += 1
@@ -872,6 +936,7 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         deal["source"] = cand.get("source") or ""
         deal["merchant"] = cand.get("merchant") or ""
         deal["expires_at"] = cand.get("expires_at")
+        deal["category"] = cand.get("category") or ""
         deal["fetched_at"] = now.isoformat()
         try:
             deal, warnings = prepare_affiliate_deal(
@@ -887,8 +952,18 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         report["warnings"].extend(warnings)
         eligible.append(deal)
 
+    # Category diversity: best deal of each category first (instruments,
+    # gadgets, tools, music, home, fashion...), then the rest by rank.
+    ranked = rank_candidates(eligible)
+    diverse, seen_categories = [], set()
+    for deal in ranked:
+        cat = (deal.get("category") or "").lower()
+        if cat and cat not in seen_categories:
+            seen_categories.add(cat)
+            diverse.append(deal)
+    diverse.extend(d for d in ranked if d not in diverse)
     seen_urls = set()
-    for deal in rank_candidates(eligible):
+    for deal in diverse:
         norm = normalize_url(deal["url"])
         if norm in seen_urls or is_duplicate(state, deal["url"]):
             report["duplicates"] += 1
@@ -913,13 +988,21 @@ def fetch_deals(config, store, opener=None, dry_run=False, now=None, limit=None)
     now = now or datetime.now(IST)
     if not config.fetch_configured:
         raise ValueError(
-            "Automatic search ki source ledu Guruvu garu: Flipkart Affiliate "
-            "credentials (FLIPKART_AFFILIATE_ID + FLIPKART_AFFILIATE_TOKEN) "
-            "leda affiliate network feed (DEAL_FEED_URLS) env/GitHub Secrets lo "
-            "pettandi. Credentials lekunda bot anni shopping sites ni magic ga "
-            "search cheyyaledu. Secrets chat lo pampoddu."
+            "Automatic search ki source ledu Guruvu garu: Cuelinks API key "
+            "(CUELINKS_API_KEY), Flipkart Affiliate credentials "
+            "(FLIPKART_AFFILIATE_ID + FLIPKART_AFFILIATE_TOKEN) leda affiliate "
+            "network feed (DEAL_FEED_URLS) env/GitHub Secrets lo pettandi. "
+            "Credentials lekunda bot anni shopping sites ni magic ga search "
+            "cheyyaledu. Secrets chat lo pampoddu."
         )
     candidates, errors, sources = [], [], []
+    if config.cuelinks_configured:
+        try:
+            found = fetch_cuelinks_candidates(config, opener=opener, now=now)
+            candidates.extend(found)
+            sources.append(f"Cuelinks API ({len(found)} candidates)")
+        except ValueError as exc:
+            errors.append(str(exc))
     if config.flipkart_configured:
         try:
             found = fetch_flipkart_candidates(config, opener=opener)
@@ -946,6 +1029,38 @@ def fetch_deals(config, store, opener=None, dry_run=False, now=None, limit=None)
     report["sources"] = sources
     report["errors"] = errors
     report["dry_run"] = dry_run
+    # Groq trendy message per selected deal (template fallback inside).
+    # Stored on the deal so post-due needs no AI call or key.
+    for deal in report["selected"]:
+        deal["message_text"] = format_deal_message(config, deal, opener=opener)
+    if not dry_run and report["queued"]:
+        store.save()
+    return report
+
+
+def fetch_cuelinks_deals(config, store, opener=None, dry_run=False,
+                         now=None, limit=None):
+    """Cuelinks-only fetch (fetch-cuelinks CLI). Same checks as fetch_deals."""
+    now = now or datetime.now(IST)
+    if not config.cuelinks_configured:
+        raise ValueError(
+            "CUELINKS_API_KEY ledu. Cuelinks free publisher account create "
+            "chesi, API key ni env/GitHub Secrets lo pettandi (chat lo "
+            "pampoddu). README lo steps unnayi."
+        )
+    candidates = fetch_cuelinks_candidates(config, opener=opener, now=now)
+    report = process_candidates(
+        store.state, candidates, config.post_times, now,
+        max_price_inr=config.max_price_inr, dry_run=dry_run,
+        limit=limit or config.fetch_max_queue,
+        amazon_tag=config.amazon_associate_tag,
+        flipkart_id=config.flipkart_affiliate_id,
+    )
+    report["sources"] = [f"Cuelinks API ({len(candidates)} candidates)"]
+    report["errors"] = []
+    report["dry_run"] = dry_run
+    for deal in report["selected"]:
+        deal["message_text"] = format_deal_message(config, deal, opener=opener)
     if not dry_run and report["queued"]:
         store.save()
     return report
@@ -969,6 +1084,290 @@ def format_fetch_report(report):
     for error in report.get("errors", []):
         lines.append(f"⚠️ {html.escape(error)}")
     return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------
+# Cuelinks V3 API (free publisher account) + Groq AI formatter (free tier)
+# Runs on GitHub Actions; zero Muse quota. Keys via env only, never logged.
+# --------------------------------------------------------------------------
+def _http_post_json(url, payload, headers, opener, source_label):
+    """POST JSON, return parsed JSON. Errors name source only, never secrets."""
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=body, method="POST",
+        headers={**(headers or {}), "Content-Type": "application/json"},
+    )
+    open_fn = opener or urllib.request.urlopen
+    try:
+        with open_fn(req, timeout=30) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        raise ValueError(f"{source_label} HTTP {exc.code} error vachindi.")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ValueError(f"{source_label} network error: {type(exc).__name__}")
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise ValueError(f"{source_label} invalid JSON response ichindi.")
+
+
+def _cuelinks_headers(config):
+    return {
+        "Authorization": f"Token {config.cuelinks_api_key}",
+        "Accept": "application/json",
+    }
+
+
+def _destination_url(tracking_url):
+    """Merchant URL inside a Cuelinks tracking_url (?url=...), else itself."""
+    url = str(tracking_url or "").strip()
+    inner = get_query_param(url, "url")
+    return inner if inner and _is_http_url(inner) else url
+
+
+def parse_cuelinks_offers(payload):
+    """Parse GET /offers payload -> candidates (defensive, documented shape).
+
+    Offer fields: title, description, campaign_name, categories[{name}],
+    tracking_url, status, end_date, original_price, discount_price,
+    percent_off. Only live offers with a real price + genuine discount
+    become candidates; the rest are dropped here (check-before-post).
+    """
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        keys = sorted(payload.keys()) if isinstance(payload, dict) else type(payload).__name__
+        raise ValueError(
+            f"Cuelinks offers response shape artham kaledu (keys: {keys}). "
+            "API key scopes (read:offers) check cheyandi."
+        )
+    candidates = []
+    for offer in payload["data"]:
+        if not isinstance(offer, dict):
+            continue
+        if str(offer.get("status") or "live").lower() != "live":
+            continue
+        tracking = str(offer.get("tracking_url") or "").strip()
+        if not _is_http_url(tracking):
+            continue
+        price = parse_money_value(offer.get("discount_price"))
+        mrp = parse_money_value(offer.get("original_price"))
+        if price is None or price <= 0:
+            continue  # no verified price -> never post a guessed one
+        if mrp is not None and mrp <= price:
+            mrp = None
+        if not discount_percent(price, mrp):
+            continue  # genuine discount lekapothe deal kadu
+        categories = offer.get("categories") or []
+        category = ""
+        if categories and isinstance(categories[0], dict):
+            category = str(categories[0].get("name") or "")
+        merchant = str(offer.get("campaign_name") or "").strip()
+        note = " ".join(str(offer.get("description") or "").split())[:300]
+        if merchant and merchant.lower() not in note.lower():
+            note = f"{merchant} deal" + (f" — {note}" if note else "")
+        in_stock_raw = _first_present(
+            offer, ("in_stock", "inStock", "available", "stock_status"))
+        in_stock = in_stock_raw not in (
+            False, "false", "False", 0, "0", "no",
+            "out_of_stock", "out of stock", "sold_out", "unavailable",
+        )
+        candidates.append(_clean_candidate(
+            title=offer.get("title"),
+            price=price,
+            mrp=mrp,
+            url=_destination_url(tracking),
+            image_url=_first_present(offer, ("image_url", "image", "thumbnail")),
+            note=note,
+            source="cuelinks",
+            merchant=merchant,
+            expires_at=offer.get("end_date"),
+            in_stock=in_stock,
+            category=category,
+            require_discount=True,
+        ))
+    return candidates
+
+
+def cuelinks_convert(config, url, opener=None):
+    """POST /links/convert -> tracked link dict, or None if not affiliated.
+
+    Only affiliated=true links earn commission, so anything else returns
+    None and the deal is never queued.
+    """
+    payload = _http_post_json(
+        f"{CUELINKS_BASE_URL}/links/convert",
+        {"url": url, "shorten": True, "subid": "jk-deals-telugu"},
+        _cuelinks_headers(config), opener, "Cuelinks convert API",
+    )
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict):
+        data = payload if isinstance(payload, dict) else {}
+    if data.get("affiliated") is not True:
+        return None
+    link = str(data.get("short_url") or data.get("tracking_url") or "").strip()
+    if not _is_http_url(link):
+        return None
+    campaign = data.get("campaign") or {}
+    return {
+        "url": link,
+        "merchant": str(campaign.get("name") or "") if isinstance(campaign, dict) else "",
+    }
+
+
+def fetch_cuelinks_candidates(config, opener=None, now=None, max_convert=30):
+    """Live Cuelinks offers -> affiliated tracked-link candidates.
+
+    Searches all channel categories when CUELINKS_KEYWORDS is set, else one
+    broad live-deals call. Every candidate's link is converted and only
+    affiliated=true deals survive. Conversion is capped (best-ranked first)
+    to stay well inside free rate limits.
+    """
+    if not config.cuelinks_configured:
+        raise ValueError(
+            "CUELINKS_API_KEY ledu. Cuelinks free publisher account create "
+            "chesi, API key ni env/GitHub Secrets lo pettandi (chat lo pampoddu)."
+        )
+    now = now or datetime.now(IST)
+    searches = config.cuelinks_keywords or [""]
+    candidates, errors = [], []
+    for keyword in searches:
+        params = {
+            "offer_type": "deal",
+            "valid_on": now.date().isoformat(),
+            "per_page": 100,
+            "sort": "end_date",
+            "order": "asc",
+        }
+        if keyword:
+            params["q"] = keyword
+        url = f"{CUELINKS_BASE_URL}/offers?" + urllib.parse.urlencode(params)
+        try:
+            raw = _http_get_bytes(url, _cuelinks_headers(config), opener,
+                                  "Cuelinks offers API")
+            candidates.extend(parse_cuelinks_offers(json.loads(raw.decode("utf-8"))))
+        except json.JSONDecodeError:
+            errors.append("Cuelinks offers API: invalid JSON response.")
+        except ValueError as exc:
+            errors.append(str(exc))
+    if errors and not candidates:
+        raise ValueError(" ".join(errors))
+    for error in errors:
+        log.warning("%s", error)
+
+    # Rank, dedupe by destination URL, convert best first (capped).
+    ranked, seen = [], set()
+    for cand in rank_candidates(candidates):
+        norm = normalize_url(cand["url"])
+        if norm in seen:
+            continue
+        seen.add(norm)
+        ranked.append(cand)
+    affiliated = []
+    for cand in ranked[:max_convert]:
+        try:
+            converted = cuelinks_convert(config, cand["url"], opener=opener)
+        except ValueError as exc:
+            log.warning("Cuelinks convert avvaledu (%s): %s", cand["title"], exc)
+            continue
+        if converted is None:
+            log.info("Affiliated kadu, skip: %s", cand["title"])
+            continue
+        cand = dict(cand)
+        cand["url"] = converted["url"]
+        if converted["merchant"] and not cand.get("merchant"):
+            cand["merchant"] = converted["merchant"]
+        affiliated.append(cand)
+    return affiliated
+
+
+GROQ_SYSTEM_PROMPT = (
+    "You write ONE trendy Telegram deal post in Telugu written with English "
+    "(Roman) letters, for the channel JK Deals Telugu. Follow EXACTLY this "
+    "format:\n"
+    "🚨 LOOT DEAL ALERT 🚨\n\n"
+    "🔥 <product title> 🔥\n"
+    "✨ <one short benefit line in Telugu Roman>\n\n"
+    "💸 MRP: ₹<mrp>\n"
+    "✅ Ivvala Price: ₹<price> matrame! (<discount>% OFF)\n"
+    "🛒 <merchant> lo available\n\n"
+    "👉 BUY NOW: {BUY_LINK}\n\n"
+    "⏰ Stock takkuva! Price perigipoye mundu grab cheyandi!\n"
+    "👥 Friends ki share cheyandi, vallu kuda save chestharu!\n"
+    "#JKDealsTelugu #LootDeal #ad\n"
+    "STRICT RULES: Use ONLY the price, MRP, discount, title and merchant "
+    "given in the input. NEVER invent or change any price, MRP, discount "
+    "percent, stock claim or product feature. If MRP is not given, omit the "
+    "MRP line and the OFF percent. Keep {BUY_LINK} exactly as written. "
+    "Output only the post text, nothing else."
+)
+
+
+def _groq_output_ok(text, deal):
+    """Check-before-post: Groq text must keep placeholder, #ad, real prices."""
+    if not text or BUY_LINK_PLACEHOLDER not in text:
+        return False
+    if "#ad" not in text or "LOOT DEAL ALERT" not in text:
+        return False
+    allowed = {int(deal["price"])}
+    if deal.get("mrp"):
+        allowed.add(int(deal["mrp"]))
+    for amount in re.findall(r"₹\s*([0-9][0-9,]*)", text):
+        if int(amount.replace(",", "")) not in allowed:
+            return False  # invented price -> reject, use template
+    return True
+
+
+def groq_format_deal(config, deal, opener=None):
+    """Groq trendy message (HTML-escaped, link inserted) or None on failure."""
+    if not config.groq_configured:
+        return None
+    pct = discount_percent(deal["price"], deal.get("mrp"))
+    facts = {
+        "title": deal["title"],
+        "price_inr": int(deal["price"]),
+        "mrp_inr": int(deal["mrp"]) if deal.get("mrp") else None,
+        "discount_percent": pct or None,
+        "merchant": deal.get("merchant") or "",
+        "category": deal.get("category") or "",
+        "note": deal.get("note") or "",
+    }
+    try:
+        payload = _http_post_json(
+            GROQ_CHAT_URL,
+            {
+                "model": config.groq_model,
+                "temperature": 0.7,
+                "max_tokens": 400,
+                "messages": [
+                    {"role": "system", "content": GROQ_SYSTEM_PROMPT},
+                    {"role": "user", "content": json.dumps(facts, ensure_ascii=False)},
+                ],
+            },
+            {"Authorization": f"Bearer {config.groq_api_key}"},
+            opener, "Groq API",
+        )
+        text = payload["choices"][0]["message"]["content"].strip()
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        log.warning("Groq format avvaledu, template use chestunnanu: %s", exc)
+        return None
+    if not _groq_output_ok(text, deal):
+        log.warning("Groq output check fail (price/placeholder), template use chestunnanu.")
+        return None
+    # Escape for Telegram HTML, then insert the real buy link.
+    return html.escape(text).replace(
+        html.escape(BUY_LINK_PLACEHOLDER), html.escape(deal["url"])
+    )
+
+
+def format_deal_message(config, deal, opener=None):
+    """Groq message when available, else the built-in LOOT template."""
+    groq_text = groq_format_deal(config, deal, opener=opener)
+    if groq_text:
+        disclosure = config.disclosure
+        if disclosure:
+            groq_text += f"\n\n<i>{html.escape(disclosure)}</i>"
+        return groq_text
+    template_deal = {k: v for k, v in deal.items() if k != "message_text"}
+    return format_deal(template_deal, config.disclosure)
 
 
 def prune_expired(state, now):
@@ -1313,6 +1712,8 @@ def handle_message(api, config, store, update, now=None, opener=None):
                 f"Auto-approve: {'ON' if config.auto_approve else 'OFF'}\n"
                 f"Post times (IST): {times}\n"
                 f"Auto-search: {'ON' if config.fetch_configured else 'OFF (credentials ledu)'}"
+                f" (Cuelinks: {'ON' if config.cuelinks_configured else 'OFF'}, "
+                f"Groq: {'ON' if config.groq_configured else 'template'})"
                 f" | Max price: {_money(config.max_price_inr)}",
             )
             return "status"
@@ -1424,6 +1825,14 @@ def main(argv=None):
                        help="Print candidates only; queue/post cheyyadu")
     fetch.add_argument("--limit", type=int, default=None,
                        help="Max deals queue cheyyali (default FETCH_MAX_QUEUE)")
+    cuelinks = sub.add_parser(
+        "fetch-cuelinks",
+        help="Cuelinks offers search chesi affiliated deals queue cheyandi",
+    )
+    cuelinks.add_argument("--dry-run", action="store_true",
+                          help="Print candidates only; queue/post cheyyadu")
+    cuelinks.add_argument("--limit", type=int, default=None,
+                          help="Max deals queue cheyyali (default FETCH_MAX_QUEUE)")
     brief = sub.add_parser("ad-brief", help="Print ad-video script brief for a queued deal")
     brief.add_argument("--id", type=int, default=None,
                        help="Deal ID (ivvakapothe next queued deal)")
@@ -1443,9 +1852,16 @@ def main(argv=None):
             print(f"Channel: {config.channel_id}")
             print("Post times IST:", ", ".join(f"{h:02d}:{m:02d}" for h, m in config.post_times))
             print(f"Queue lo {len(store.state['queue'])} deal(s) unnayi.")
+            print("Cuelinks API:", "set undi" if config.cuelinks_configured else "ledu")
+            print("Groq AI formatter:", "set undi" if config.groq_configured else "ledu (template format)")
             print("Flipkart Affiliate API:", "set undi" if config.flipkart_configured else "ledu")
             print(f"Affiliate feed URLs: {len(config.deal_feed_urls)}")
             print(f"Max price: {_money(config.max_price_inr)} | Keywords: {', '.join(config.flipkart_keywords)}")
+            return 0
+        if mode == "fetch-cuelinks":
+            report = fetch_cuelinks_deals(
+                config, store, dry_run=args.dry_run, limit=args.limit)
+            print(re.sub(r"</?[a-z]+>", "", format_fetch_report(report)))
             return 0
         if mode == "fetch-deals":
             report = fetch_deals(config, store, dry_run=args.dry_run, limit=args.limit)

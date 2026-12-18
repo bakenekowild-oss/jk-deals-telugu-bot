@@ -123,6 +123,42 @@ unte bot add chestundi; lekapothe aa deal queue avvadu (commission radu kabatti)
 
 ---
 
+### Cuelinks + Groq automation (FREE, GitHub Actions, Muse quota zero)
+
+Idhe main automatic route. **Cuelinks** live offers theesthundi, product
+link ni mee commission link ga marchesthundi (`affiliated=true` ayina deals
+matrame queue avuthayi). **Groq AI** trendy Telugu Roman LOOT DEAL ALERT
+message rasthundi; Groq lekapothe/fail ayithe bot template format use
+chestundi, post aagadu. Anni categories: instruments, gadgets, tools,
+music, home, fashion, mobile accessories — genuine discount, ₹499 lopu
+preference, stock/expiry check, duplicate check anni bot chestundi
+(check-before-post rule).
+
+**Step 1 — Cuelinks account + API key (free):**
+1. cuelinks.com lo free publisher account create cheyandi (channel:
+   https://t.me/JKDealsTelugu ivvandi).
+2. Login ayyaka **Resource Center → API Key → Create new key**.
+3. Scopes select cheyandi: `read:offers`, `read:campaigns`, `write:links`.
+4. Key copy chesukondi — **chat lo evariki pampoddu**.
+
+**Step 2 — Groq fresh key (free):**
+1. console.groq.com lo login avandi.
+2. **API Keys → Create API Key** — fresh key create cheyandi
+   (pata key screenshot lo kanipinchinte danni delete cheseyandi).
+3. Key copy chesukondi — **chat lo pampoddu**.
+
+**Step 3 — GitHub Secrets lo pettandi** (repo → Settings → Secrets and
+variables → Actions → New repository secret):
+- `CUELINKS_API_KEY` — Cuelinks key
+- `GROQ_API_KEY` — Groq key
+
+Anthe. Workflow roju 5 slots (09:00/12:00/15:00/18:00/21:00 IST) mundu
+deals fetch chesi queue chesi, tarvatha post chestundi. Secrets lekapothe
+fetch honest ga skip avuthundi, queue lo unna deals matrame post avuthayi.
+
+Local test: `python3 bot.py fetch-cuelinks --dry-run` (queue cheyyadu,
+candidates matrame chupistundi).
+
 ## 3. Affiliate safeguard (bot automatic ga chestundi)
 
 - **Plain Amazon/Flipkart link + mee tag/affid set chesi unte** → bot mee
@@ -290,13 +326,13 @@ Caption: #ad — link affiliate link undochu, naaku commission ravochu,
 
 ```bash
 python3 -m unittest discover -s tests -v
-python3 -m py_compile bot.py tests/test_bot.py tests/test_fetch.py
+python3 -m py_compile bot.py tests/test_bot.py tests/test_fetch.py, tests/test_cuelinks_groq.py
 ```
 Tests network/token lekunda run avuthayi (mock HTTP/API).
 
 ## Files
 - `bot.py` — full bot + automatic deal search (Python standard library matrame)
-- `tests/test_bot.py`, `tests/test_fetch.py` — automated tests
+- `tests/test_bot.py`, `tests/test_fetch.py, tests/test_cuelinks_groq.py` — automated tests
 - `.env.example` — env var names (real values pettakandi)
 - `.github/workflows/scheduled-post.yml` — free GitHub Actions fetch + post
 - `state.json` — queue state (fake deals levu, empty ga start avuthundi)
