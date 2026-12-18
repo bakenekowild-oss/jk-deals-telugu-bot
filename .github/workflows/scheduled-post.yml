@@ -65,6 +65,8 @@ jobs:
           else
             echo "Affiliate search secrets ledu — fetch skip chestunnanu. Queue lo unna deals matrame post avuthayi."
           fi
+      - name: Purge non-shopping queued deals
+        run: python3 bot.py purge-queue
       - name: Post due deals
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
