@@ -977,11 +977,113 @@ def _candidate_discount(cand):
             or int(cand.get("percent_off") or 0))
 
 
+# Shopping relevance: channel niche anni shopping categories (instruments,
+# gadgets, tools, music, home, fashion, mobile accessories...). Software/
+# hosting/subscription/VPN/course/finance offers shopping kaadhu — Cuelinks
+# lo Picwish subscription, DreamHost lanti offers vachayi, avi block.
+NON_SHOPPING_KEYWORDS = (
+    # software / online services
+    "software", "saas", "antivirus", "vpn", "photo editor",
+    "video editor", "ai tool", "ai tools", "website builder",
+    "web design", "logo maker", "resume builder", "email marketing",
+    "seo tool", "crm", "accounting software", "cloud storage",
+    "picwish", "canva pro",
+    # hosting / domains
+    "web hosting", "hosting", "domain name", "domain registration",
+    "domain", "dreamhost", "hostinger", "godaddy", "namecheap",
+    "bluehost", "nordvpn", "expressvpn", "surfshark",
+    # subscriptions / recharge / bills
+    "subscription", "subscriptions", "recharge", "bill payment",
+    "dth", "broadband",
+    # courses / education services
+    "online course", "course", "courses", "e learning", "coursera",
+    "udemy", "unacademy", "byju",
+    # finance / gambling / other services
+    "loan", "loans", "credit card", "debit card", "insurance",
+    "mutual fund", "demat", "stock market", "trading app", "crypto",
+    "bitcoin", "betting", "casino", "rummy", "fantasy sports",
+    "matrimony", "astrology", "horoscope",
+)
+
+# Ranking preference matrame (block kaadhu): telisina shopping merchant/
+# category/title unna deal mundu vastundi; teliyani deal kuda queue avvachu.
+SHOPPING_MERCHANTS = (
+    "flipkart", "amazon", "myntra", "ajio", "nykaa", "snapdeal",
+    "tatacliq", "croma", "reliance digital", "vijay sales", "decathlon",
+    "firstcry", "limeroad", "bewakoof", "boat", "noise", "fire boltt",
+    "zebronics", "portronics", "realme", "oneplus", "samsung", "lg",
+    "whirlpool", "puma", "nike", "adidas", "bata", "lifestyle",
+    "westside", "pantaloons", "shoppers stop", "bigbasket", "blinkit",
+    "zepto", "jiomart",
+)
+SHOPPING_KEYWORDS = (
+    "fashion", "clothing", "apparel", "footwear", "shoes", "sneakers",
+    "electronics", "gadget", "gadgets", "mobile", "smartphone", "phone",
+    "accessories", "earbuds", "headphones", "speaker", "smartwatch",
+    "home", "kitchen", "appliance", "appliances", "furniture", "decor",
+    "tools", "hardware", "music", "instrument", "instruments", "guitar",
+    "keyboard", "drum", "beauty", "skincare", "makeup", "personal care",
+    "toys", "baby", "sports", "fitness", "gym", "luggage", "bag", "bags",
+    "watch", "watches", "jewellery", "jewelry", "sunglasses", "grocery",
+    "snacks", "cycle", "bicycle", "car accessories", "bike accessories",
+    "pet supplies", "stationery", "books",
+)
+
+
+def _relevance_text(deal, fields=("title", "merchant", "category",
+                                   "categories", "note", "url",
+                                   "destination_url")):
+    """Lowercase word text for keyword matching (URLs split into words)."""
+    blob = " ".join(str((deal or {}).get(f) or "") for f in fields)
+    return " " + re.sub(r"[^a-z0-9]+", " ", blob.lower()).strip() + " "
+
+
+def _keyword_hits(text, keywords):
+    return [k for k in keywords if f" {k} " in text]
+
+
+def non_shopping_match(deal):
+    """Blocklist keyword that makes this deal non-shopping, else ''."""
+    hits = _keyword_hits(_relevance_text(deal), NON_SHOPPING_KEYWORDS)
+    return hits[0] if hits else ""
+
+
+def is_shopping_relevant(deal):
+    return not non_shopping_match(deal)
+
+
+def shopping_score(deal):
+    """Higher = more clearly shopping (merchant > category > title)."""
+    merchant = _relevance_text(deal, ("merchant", "url", "destination_url"))
+    category = _relevance_text(deal, ("category", "categories"))
+    title = _relevance_text(deal, ("title",))
+    score = 0
+    if _keyword_hits(merchant, SHOPPING_MERCHANTS):
+        score += 4
+    score += min(3, len(_keyword_hits(category, SHOPPING_KEYWORDS)))
+    score += min(3, len(_keyword_hits(title, SHOPPING_KEYWORDS)))
+    return score
+
+
+def purge_queue(state, dry_run=False):
+    """Remove queued non-shopping deals (blocklist). Returns removed list.
+
+    Actions lo state.json clean cheyyadaniki: `bot.py purge-queue`.
+    Unknown-shopping deals teeyamu — blocklist match ayinavi matrame.
+    """
+    removed = [d for d in state.get("queue", []) if non_shopping_match(d)]
+    if removed and not dry_run:
+        state["queue"] = [d for d in state.get("queue", [])
+                          if d not in removed]
+    return removed
+
+
 def rank_candidates(candidates):
-    """Best first: highest discount %, priced before offer-only, low price."""
+    """Best first: shopping relevance, discount %, priced, low price."""
     return sorted(
         candidates,
-        key=lambda c: (-_candidate_discount(c),
+        key=lambda c: (-shopping_score(c),
+                       -_candidate_discount(c),
                        0 if c.get("price") else 1,
                        c.get("price") or 0),
     )
@@ -995,9 +1097,11 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
                        dry_run=False, limit=5, amazon_tag="", flipkart_id=""):
     """Filter/dedupe/rank candidates and queue the best into IST slots.
 
-    Stage counts report + log lo untayi (seen/expired/out_of_stock/
-    no_discount/no_price/over_price/not_affiliated/duplicate) — 0 deals
-    vasthe ye stage lo anni poyayo ventane telustundi. Secrets log avvavu.
+    Stage counts report + log lo untayi (seen/not_shopping/expired/
+    out_of_stock/no_discount/no_price/over_price/not_affiliated/
+    duplicate) — 0 deals vasthe ye stage lo anni poyayo ventane
+    telustundi. Secrets log avvavu. Non-shopping (software/hosting/
+    subscription/VPN/course/finance) deals queue avvavu.
 
     Price tiers: (1) priced <= max_price_inr (499 preferred),
     (2) priced <= 999 ONLY if tier-1 empty (clear log/warning),
@@ -1011,9 +1115,15 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         "affiliate_blocked": 0, "warnings": [],
         "out_of_stock": 0, "no_discount": 0, "no_price": 0,
         "over_price": 0, "offer_only": 0, "fallback_over_price": 0,
+        "not_shopping": 0,
     }
     tiers = {1: [], 2: [], 3: []}
     for cand in candidates:
+        if non_shopping_match(cand):
+            # Shopping niche kaadhu (software/hosting/subscription...).
+            report["not_shopping"] += 1
+            report["filtered"] += 1
+            continue
         expiry = parse_expiry(cand.get("expires_at"))
         if expiry and expiry <= now:
             report["expired"] += 1
@@ -1134,11 +1244,12 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
     if dry_run:
         report["queued"] = 0
     log.info(
-        "Deal filter stages: seen=%d expired=%d out_of_stock=%d "
-        "no_discount=%d no_price=%d over_price=%d invalid=%d "
-        "not_affiliated=%d duplicates=%d offer_only_selected=%d "
-        "fallback_999=%d selected=%d queued=%d",
-        report["seen"], report["expired"], report["out_of_stock"],
+        "Deal filter stages: seen=%d not_shopping=%d expired=%d "
+        "out_of_stock=%d no_discount=%d no_price=%d over_price=%d "
+        "invalid=%d not_affiliated=%d duplicates=%d "
+        "offer_only_selected=%d fallback_999=%d selected=%d queued=%d",
+        report["seen"], report["not_shopping"], report["expired"],
+        report["out_of_stock"],
         report["no_discount"], report["no_price"], report["over_price"],
         report["invalid"], report["affiliate_blocked"],
         report["duplicates"], report["offer_only"],
@@ -1236,7 +1347,8 @@ def format_fetch_report(report):
         "🔎 <b>Deal fetch report</b>" + (" (dry-run, queue cheyyaledu)" if report.get("dry_run") else ""),
         f"Sources: {'; '.join(report.get('sources') or ['-'])}",
         f"Seen: {report['seen']} | Filtered: {report['filtered']} "
-        f"(expired {report['expired']}, out-of-stock "
+        f"(not-shopping {report.get('not_shopping', 0)}, "
+        f"expired {report['expired']}, out-of-stock "
         f"{report.get('out_of_stock', 0)}, no-discount "
         f"{report.get('no_discount', 0)}, no-price "
         f"{report.get('no_price', 0)}, over-price "
@@ -1350,7 +1462,7 @@ def parse_cuelinks_offers(payload, stats=None):
     if stats is None:
         stats = {}
     for key in ("seen", "not_live", "no_url", "no_title", "no_discount",
-                "no_price_offer", "with_price", "kept"):
+                "not_shopping", "no_price_offer", "with_price", "kept"):
         stats.setdefault(key, 0)
     data = payload.get("data") if isinstance(payload, dict) else None
     if isinstance(data, dict):  # {"data": {"offers": [...]}} variant
@@ -1417,8 +1529,10 @@ def parse_cuelinks_offers(payload, stats=None):
         categories = offer.get("categories") or offer.get("category") or []
         category = ""
         if isinstance(categories, list) and categories:
-            first = categories[0]
-            category = str(first.get("name") or "") if isinstance(first, dict) else str(first)
+            # Anni categories: blocklist category second unna kuda telustundi.
+            names = [str(c.get("name") or "") if isinstance(c, dict)
+                     else str(c) for c in categories]
+            category = ", ".join(n for n in names if n.strip())
         elif isinstance(categories, dict):
             category = str(categories.get("name") or "")
         elif isinstance(categories, str):
@@ -1463,6 +1577,11 @@ def parse_cuelinks_offers(payload, stats=None):
         )
         # Video kosam exact product page (image akkada nunchi matrame).
         cand["destination_url"] = _destination_url(tracking)
+        if non_shopping_match(cand):
+            # Software/hosting/subscription/VPN/course/finance: shopping
+            # niche kaadhu, convert kuda cheyyamu (Picwish/DreamHost).
+            stats["not_shopping"] += 1
+            continue
         candidates.append(cand)
         stats["kept"] += 1
         stats["no_price_offer" if offer_only else "with_price"] += 1
@@ -1555,10 +1674,12 @@ def fetch_cuelinks_candidates(config, opener=None, now=None, max_convert=30):
         log.warning("%s", error)
     log.info(
         "Cuelinks offers stages: seen=%d not_live=%d no_url=%d "
-        "no_title=%d no_discount=%d with_price=%d no_price_offer=%d kept=%d",
+        "no_title=%d no_discount=%d not_shopping=%d with_price=%d "
+        "no_price_offer=%d kept=%d",
         stats.get("seen", 0), stats.get("not_live", 0),
         stats.get("no_url", 0), stats.get("no_title", 0),
-        stats.get("no_discount", 0), stats.get("with_price", 0),
+        stats.get("no_discount", 0), stats.get("not_shopping", 0),
+        stats.get("with_price", 0),
         stats.get("no_price_offer", 0), stats.get("kept", 0))
 
     # Rank, dedupe by destination URL, convert best first (capped).
@@ -1570,7 +1691,7 @@ def fetch_cuelinks_candidates(config, opener=None, now=None, max_convert=30):
             continue
         seen.add(norm)
         ranked.append(cand)
-    affiliated, not_affiliated, convert_errors = [], 0, 0
+    affiliated, not_affiliated, convert_errors, not_shopping = [], 0, 0, 0
     for cand in ranked[:max_convert]:
         try:
             converted = cuelinks_convert(config, cand["url"], opener=opener)
@@ -1586,12 +1707,17 @@ def fetch_cuelinks_candidates(config, opener=None, now=None, max_convert=30):
         cand["url"] = converted["url"]
         if converted["merchant"] and not cand.get("merchant"):
             cand["merchant"] = converted["merchant"]
+        if non_shopping_match(cand):
+            # Convert tarvatha merchant telisi non-shopping ayithe drop.
+            not_shopping += 1
+            log.info("Shopping kaadhu, skip: %s", cand["title"])
+            continue
         affiliated.append(cand)
     log.info(
         "Cuelinks convert stages: ranked=%d duplicates=%d "
-        "not_affiliated=%d convert_errors=%d affiliated=%d",
+        "not_affiliated=%d convert_errors=%d not_shopping=%d affiliated=%d",
         len(ranked), duplicates, not_affiliated, convert_errors,
-        len(affiliated))
+        not_shopping, len(affiliated))
     return affiliated
 
 
@@ -2150,6 +2276,12 @@ def main(argv=None):
     add.add_argument("--allow-plain", action="store_true",
                      help="Plain Amazon/Flipkart link (no affiliate tag) ayina queue cheyandi")
     sub.add_parser("check-config", help="Check env vars without printing secrets")
+    purge = sub.add_parser(
+        "purge-queue",
+        help="Queue lo unna non-shopping deals (software/hosting/"
+             "subscription...) teeseyandi")
+    purge.add_argument("--dry-run", action="store_true",
+                       help="Teeseyakunda yevi pothayo matrame chupinchandi")
     fetch = sub.add_parser(
         "fetch-deals",
         help="Search affiliate sources (Flipkart API / network feeds) and queue deals",
@@ -2196,6 +2328,18 @@ def main(argv=None):
             print("Flipkart Affiliate API:", "set undi" if config.flipkart_configured else "ledu")
             print(f"Affiliate feed URLs: {len(config.deal_feed_urls)}")
             print(f"Max price: {_money(config.max_price_inr)} | Keywords: {', '.join(config.flipkart_keywords)}")
+            return 0
+        if mode == "purge-queue":
+            removed = purge_queue(store.state, dry_run=args.dry_run)
+            for deal in removed:
+                print(f"{'Teesesthanu' if args.dry_run else 'Teesesanu'}: "
+                      f"#{deal.get('id', '?')} {deal.get('title', '')} "
+                      f"({non_shopping_match(deal)})")
+            if removed and not args.dry_run:
+                store.save()
+            print(f"Purge complete: {len(removed)} non-shopping deal(s) "
+                  f"{'dorikayi (dry-run)' if args.dry_run else 'teeseyabaddayi'}; "
+                  f"queue lo {len(store.state['queue'])} unnayi.")
             return 0
         if mode == "fetch-cuelinks":
             report = fetch_cuelinks_deals(

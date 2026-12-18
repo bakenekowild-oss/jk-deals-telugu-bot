@@ -168,6 +168,17 @@ Anthe. Workflow roju 5 slots (09:00/12:00/15:00/18:00/21:00 IST) mundu
 deals fetch chesi queue chesi, tarvatha post chestundi. Secrets lekapothe
 fetch honest ga skip avuthundi, queue lo unna deals matrame post avuthayi.
 
+**Shopping relevance filter:** channel niche anni shopping categories
+(instruments, gadgets, tools, music, home, fashion, mobile accessories
+etc.) matrame. Software/hosting/subscription/VPN/domain/course/loan/
+credit-card/insurance/recharge lanti non-shopping offers (Picwish,
+DreamHost lanti) blocklist tho aapestundi — log/report lo `not_shopping`
+count vastundi. Telisina shopping merchant/category/title unna deals
+ranking lo mundu vastayi. Queue lo already non-shopping deals unte clean
+cheyyadaniki: `python3 bot.py purge-queue` (mundu chudalante
+`--dry-run`). GitHub Actions lo state.json clean cheyyalante, post-due
+mundu ee command run chesi state.json commit cheyandi.
+
 Local test: `python3 bot.py fetch-cuelinks --dry-run` (queue cheyyadu,
 candidates matrame chupistundi).
 
@@ -281,6 +292,8 @@ CLI (computer/Termux lo):
 ```bash
 python3 bot.py fetch-deals --dry-run   # candidates + report, queue cheyyadu
 python3 bot.py fetch-deals             # best deals queue cheyandi
+python3 bot.py purge-queue --dry-run   # non-shopping queue deals chupistundi
+python3 bot.py purge-queue             # non-shopping queue deals teesestundi
 python3 bot.py add-deal --title "Mini USB Fan" --price 299 --mrp 599 \
   --url "https://www.amazon.in/dp/XXXX" --note "Hostel ki useful"
 python3 bot.py ad-brief                # next deal ad-video brief
