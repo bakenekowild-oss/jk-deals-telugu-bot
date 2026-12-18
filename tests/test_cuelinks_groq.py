@@ -86,7 +86,7 @@ OFFERS_PAYLOAD = {
             "end_date": "2026-12-31",
             "original_price": 599.0, "discount_price": 249.0, "percent_off": 58.0,
         },
-        {  # no price -> dropped, never guess a price
+        {  # no price, percent undi -> offer-only candidate (fake price ledhu)
             "id": 3, "title": "10% Off Sitewide", "status": "live",
             "campaign_name": "Myntra", "categories": [{"id": 9, "name": "Fashion"}],
             "tracking_url": "https://clnk.in/?cid=1&url=https%3A%2F%2Fwww.myntra.com%2F",
@@ -147,14 +147,16 @@ class CuelinksParseTests(unittest.TestCase):
         cands = bot.parse_cuelinks_offers(OFFERS_PAYLOAD)
         titles = [c["title"] for c in cands]
         self.assertEqual(titles, ["Bluetooth Speaker 10W", "Screwdriver Tool Kit",
-                                  "Sold Out Headphones"])
+                                  "10% Off Sitewide", "Sold Out Headphones"])
+        self.assertIsNone(cands[2]["price"])
+        self.assertTrue(cands[2]["offer_only"])
         speaker = cands[0]
         self.assertEqual(speaker["price"], 320.0)
         self.assertEqual(speaker["mrp"], 999.0)
         self.assertEqual(speaker["category"], "Music")
         self.assertEqual(speaker["url"], "https://www.flipkart.com/speaker/p/itm1")
         self.assertTrue(speaker["require_discount"])
-        self.assertFalse(cands[2]["in_stock"])
+        self.assertFalse(cands[3]["in_stock"])
 
     def test_parse_bad_shape(self):
         with self.assertRaises(ValueError):
@@ -196,7 +198,8 @@ class CuelinksFetchTests(unittest.TestCase):
         report = bot.fetch_cuelinks_deals(
             make_config(groq_api_key=""), store, opener=opener, now=NOW)
         self.assertEqual(report["queued"], 0)
-        self.assertEqual(report["duplicates"], 1)
+        # Speaker + offer-only rendu same converted link -> 2 duplicates
+        self.assertEqual(report["duplicates"], 2)
 
     def test_dry_run_queues_nothing(self):
         opener = FakeOpener({
@@ -287,3 +290,155 @@ class Cuelinks403Tests(unittest.TestCase):
         self.assertIn("channel_id=343465", offers_req.full_url)
         conv = [r for r in opener.requests if "/links/convert" in r.full_url][0]
         self.assertEqual(json.loads(conv.data.decode())["channel_id"], 343465)
+
+
+COUPON_PAYLOAD = {
+    "data": [
+        {  # realistic Cuelinks coupon: no price/image at all
+            "id": 11, "name": "Flat 40% OFF on Fashion", "status": "active",
+            "description": "Min order Rs.999", "campaign": {"name": "Myntra"},
+            "category": "Fashion", "coupon_code": "STYLE40",
+            "destination_url": "https://www.myntra.com/fashion",
+            "valid_till": "2026-12-31",
+        },
+        {  # variant fields, priced, percent only (no MRP)
+            "id": 12, "offer_title": "Wireless Earbuds", "status": "live",
+            "store": "Flipkart", "categories": ["Music"],
+            "landing_url": "https://www.flipkart.com/earbuds/p/itm12",
+            "sale_price": "₹899", "discount_percentage": 55,
+            "thumbnail": "https://img.example/earbuds.jpg",
+            "expiry": "2026-12-31",
+        },
+        {  # Rs-off text, no price
+            "id": 13, "title": "Kitchen Sale", "status": "live",
+            "merchant": "Amazon", "url": "https://www.amazon.in/kitchen",
+            "discount_text": "Flat Rs.200 OFF above Rs.999",
+            "end_date": "2026-12-31",
+        },
+        {  # no discount info at all -> dropped, counted
+            "id": 14, "title": "New Collection", "status": "live",
+            "campaign_name": "Ajio", "tracking_url": "https://www.ajio.com/",
+            "end_date": "2026-12-31",
+        },
+        {  # expired status -> dropped, counted
+            "id": 15, "title": "50% OFF Old", "status": "expired",
+            "campaign_name": "Ajio", "tracking_url": "https://www.ajio.com/x",
+            "end_date": "2026-12-31",
+        },
+    ],
+    "meta": {"total": 5},
+}
+
+
+class CuelinksCouponTests(unittest.TestCase):
+    def test_coupon_variants_and_stats(self):
+        stats = {}
+        cands = bot.parse_cuelinks_offers(COUPON_PAYLOAD, stats)
+        self.assertEqual([c["title"] for c in cands],
+                         ["Flat 40% OFF on Fashion", "Wireless Earbuds",
+                          "Kitchen Sale"])
+        self.assertEqual(stats["seen"], 5)
+        self.assertEqual(stats["not_live"], 1)
+        self.assertEqual(stats["no_discount"], 1)
+        self.assertEqual(stats["no_price_offer"], 2)
+        self.assertEqual(stats["with_price"], 1)
+        coupon = cands[0]
+        self.assertIsNone(coupon["price"])
+        self.assertTrue(coupon["offer_only"])
+        self.assertEqual(coupon["percent_off"], 40)
+        self.assertEqual(coupon["discount_text"], "40% OFF")
+        self.assertEqual(coupon["merchant"], "Myntra")
+        self.assertIn("STYLE40", coupon["note"])
+        earbuds = cands[1]
+        self.assertEqual(earbuds["price"], 899.0)
+        self.assertEqual(earbuds["percent_off"], 55)
+        self.assertEqual(cands[2]["discount_text"], "₹200 OFF")
+
+    def test_offer_only_queued_without_fake_price(self):
+        opener = FakeOpener({
+            "/offers": json.dumps(COUPON_PAYLOAD),
+            "/links/convert": lambda req: json.dumps({"data": {
+                "affiliated": True,
+                "short_url": "https://clnk.in/" + str(
+                    abs(hash(json.loads(req.data.decode())["url"])) % 99999),
+                "campaign": {"name": "Myntra"}}}),
+        })
+        store = make_store()
+        with self.assertLogs(bot.log, level="INFO") as logs:
+            report = bot.fetch_cuelinks_deals(
+                make_config(groq_api_key=""), store, opener=opener, now=NOW)
+        # Earbuds 899: 499 lopu priced ledu kabatti 999 fallback.
+        # Coupon offers fill remaining slots.
+        self.assertEqual(report["queued"], 3)
+        self.assertEqual(report["fallback_over_price"], 1)
+        self.assertEqual(report["offer_only"], 2)
+        titles = [d["title"] for d in store.state["queue"]]
+        self.assertEqual(titles[0], "Wireless Earbuds")  # priced first
+        coupon = [d for d in store.state["queue"]
+                  if d["title"].startswith("Flat")][0]
+        self.assertIsNone(coupon["price"])
+        self.assertIn("40% OFF", coupon["message_text"])
+        self.assertIn("offer chudandi", coupon["message_text"].lower())
+        self.assertNotIn("Ivvala Price", coupon["message_text"])
+        joined = "\n".join(logs.output)
+        self.assertIn("Cuelinks offers stages: seen=5", joined)
+        self.assertIn("no_price_offer=2", joined)
+        self.assertIn("Deal filter stages:", joined)
+        self.assertNotIn("test-cuelinks-key", joined)
+
+    def test_no_fallback_when_under_499_exists(self):
+        payload = {"data": [
+            {"title": "Cheap Fan", "status": "live",
+             "campaign_name": "Flipkart",
+             "tracking_url": "https://www.flipkart.com/fan/p/1",
+             "original_price": 599, "discount_price": 299,
+             "end_date": "2026-12-31"},
+            {"title": "Pricey Speaker", "status": "live",
+             "campaign_name": "Flipkart",
+             "tracking_url": "https://www.flipkart.com/sp/p/2",
+             "original_price": 1999, "discount_price": 899,
+             "end_date": "2026-12-31"},
+        ]}
+        opener = FakeOpener({
+            "/offers": json.dumps(payload),
+            "/links/convert": lambda req: json.dumps({"data": {
+                "affiliated": True,
+                "short_url": "https://clnk.in/" + (
+                    "fan" if "fan" in json.loads(req.data.decode())["url"]
+                    else "spk"),
+                "campaign": {"name": "Flipkart"}}}),
+        })
+        store = make_store()
+        report = bot.fetch_cuelinks_deals(
+            make_config(groq_api_key=""), store, opener=opener, now=NOW)
+        self.assertEqual(report["queued"], 1)
+        self.assertEqual(report["fallback_over_price"], 0)
+        self.assertEqual(report["over_price"], 1)
+        self.assertEqual(store.state["queue"][0]["title"], "Cheap Fan")
+
+    def test_broad_retry_when_filtered_search_empty(self):
+        calls = []
+
+        def offers(req):
+            calls.append(req.full_url)
+            if "offer_type=deal" in req.full_url:
+                return json.dumps({"data": []})
+            return json.dumps(COUPON_PAYLOAD)
+
+        opener = FakeOpener({
+            "/offers": offers,
+            "/links/convert": lambda req: json.dumps({"data": {
+                "affiliated": True, "short_url": "https://clnk.in/x1",
+                "campaign": {"name": "Myntra"}}}),
+        })
+        cands = bot.fetch_cuelinks_candidates(
+            make_config(), opener=opener, now=NOW)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(cands)
+
+    def test_discount_text_parse(self):
+        self.assertEqual(bot._parse_discount_text("Up to 70% off*"),
+                         (70, "Up to 70% OFF"))
+        self.assertEqual(bot._parse_discount_text("Flat ₹150 cashback"),
+                         (0, "₹150 CASHBACK"))
+        self.assertEqual(bot._parse_discount_text("New arrivals"), (0, ""))
