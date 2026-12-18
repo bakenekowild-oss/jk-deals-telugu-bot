@@ -371,3 +371,10 @@ Tests network/token lekunda run avuthayi (mock HTTP/API).
 - `.env.example` — env var names (real values pettakandi)
 - `.github/workflows/scheduled-post.yml` — free GitHub Actions fetch + post
 - `state.json` — queue state (fake deals levu, empty ga start avuthundi)
+
+## Per-product Reel/Short pictures
+Prathi scene ki adhe product vere picture: deal image + product page gallery
+(JSON-LD/og/twitter/img srcset) nunchi max 5 same-product images, logos/icons/
+chinna images filter, hash dedupe. Real product image lekapothe video aaguthundi.
+Trendy design: blurred product bg, discount sticker, price badge, zoom/pan,
+xfade transitions, Telegram CTA end card.
