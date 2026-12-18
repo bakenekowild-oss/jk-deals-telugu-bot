@@ -1,0 +1,78 @@
+name: Scheduled deal posts
+
+# HONEST LIMIT: GitHub Actions runs on a schedule, it does NOT stay online.
+# So this workflow can only post queued deals (post-due mode). It cannot
+# auto-approve join requests instantly and cannot answer owner commands.
+# For auto-approve + commands, run `python3 bot.py poll` on a 24/7 host
+# or in Termux (see README). Use ONE mode for the queue, not both.
+#
+# Cron times are UTC. 09:00/12:00/15:00/18:00/21:00 IST =
+# 03:30/06:30/09:30/12:30/15:30 UTC. GitHub may start runs a few
+# minutes late; post-due posts anything whose time has passed.
+# State: queue lives in state.json in this repo. Add deals with
+# `python3 bot.py add-deal ...` locally and commit state.json, or edit
+# state.json in GitHub. After posting, this workflow commits the updated
+# state.json back, so a deal is never posted twice.
+#
+# Automatic search: if Flipkart Affiliate / affiliate-feed secrets are set,
+# each run first fetches deals (fetch-deals) into the queue, then posts due
+# deals. Without those secrets the fetch step is skipped honestly — the bot
+# cannot search shopping sites without the owner's affiliate credentials.
+# Everything here is free: GitHub Actions free minutes + free affiliate
+# programs. No paid hosting/API is required.
+
+on:
+  schedule:
+    - cron: "30 3,6,9,12,15 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scheduled-deal-posts
+  cancel-in-progress: false
+
+jobs:
+  post-due:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch deals from affiliate sources (if configured)
+        continue-on-error: true
+        env:
+          FLIPKART_AFFILIATE_ID: ${{ secrets.FLIPKART_AFFILIATE_ID }}
+          FLIPKART_AFFILIATE_TOKEN: ${{ secrets.FLIPKART_AFFILIATE_TOKEN }}
+          FLIPKART_KEYWORDS: ${{ vars.FLIPKART_KEYWORDS }}
+          AMAZON_ASSOCIATE_TAG: ${{ secrets.AMAZON_ASSOCIATE_TAG }}
+          DEAL_FEED_URLS: ${{ secrets.DEAL_FEED_URLS }}
+          DEAL_FEED_AUTH_HEADER: ${{ secrets.DEAL_FEED_AUTH_HEADER }}
+          MAX_PRICE_INR: "499"
+          FETCH_MAX_QUEUE: "5"
+          POST_TIMES_IST: "09:00,12:00,15:00,18:00,21:00"
+        run: |
+          if [ -n "$FLIPKART_AFFILIATE_TOKEN" ] || [ -n "$DEAL_FEED_URLS" ]; then
+            python3 bot.py fetch-deals
+          else
+            echo "Affiliate search secrets ledu — fetch skip chestunnanu. Queue lo unna deals matrame post avuthayi."
+          fi
+      - name: Post due deals
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          POST_TIMES_IST: "09:00,12:00,15:00,18:00,21:00"
+        run: python3 bot.py post-due
+      - name: Commit updated state
+        run: |
+          if git diff --quiet -- state.json; then
+            echo "State change ledu."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add state.json
+            git commit -m "Update deal queue state after scheduled post"
+            git push
+          fi
