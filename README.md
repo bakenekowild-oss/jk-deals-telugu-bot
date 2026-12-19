@@ -179,6 +179,13 @@ cheyyadaniki: `python3 bot.py purge-queue` (mundu chudalante
 `--dry-run`). GitHub Actions lo state.json clean cheyyalante, post-due
 mundu ee command run chesi state.json commit cheyandi.
 
+**Slot reschedule + queue cap:** purge/fetch/post-due start lo queued
+deals earliest IST slots (09/12/15/18/21) ki compact ga reschedule
+avuthayi — purge chesina slot gap undadu. Ivvala slot miss ayyi aa
+slot ki post avvakapothe okka deal catch-up ga immediate post
+avuthundi (max 1, burst ledu). `FETCH_MAX_QUEUE` (default 5) queue
+motham cap — queue full unte fetch kottha deals add cheyyadu.
+
 Local test: `python3 bot.py fetch-cuelinks --dry-run` (queue cheyyadu,
 candidates matrame chupistundi).
 

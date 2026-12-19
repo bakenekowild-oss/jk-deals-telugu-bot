@@ -575,6 +575,87 @@ def add_deal(state, deal, post_times, now):
     return stored
 
 
+def _future_slots(post_times, now, count):
+    """Next `count` configured IST slots strictly after `now`."""
+    slots = []
+    day_offset = 0
+    while len(slots) < count and day_offset < 60:
+        day = (now + timedelta(days=day_offset)).date()
+        for hour, minute in post_times:
+            slot = datetime(day.year, day.month, day.day, hour, minute,
+                            tzinfo=IST)
+            if slot > now:
+                slots.append(slot)
+                if len(slots) >= count:
+                    break
+        day_offset += 1
+    return slots
+
+
+def reschedule_queue(state, post_times, now):
+    """Compact queued deals into the earliest slots, preserving order.
+
+    Bug fix (2026-12-19): purge 09:00/12:00 slot deals teesesthe migilina
+    first deal 15:00 lone undipoyindi, manual run 0 post chesindi. Ippudu
+    purge/fetch/post-due start lo queue compact avuthundi: gaps undavu.
+
+    Missed-slot catch-up: ivvala oka slot gadichipoyi, aa slot ki post
+    avvakapothe (posted_deals lo aa slot tarvatha post lekapothe) first
+    deal ni immediate ga (now) schedule chestham — post-due ade run lo
+    post chestundi. Max 1 catch-up matrame; migilinavi future slots ki
+    velthayi, burst undadu. Aa slot ki already post ayithe catch-up
+    ledu, next deal thana future slot lone untundi.
+    Returns number of deals whose scheduled_for changed.
+    """
+    queue = sorted(
+        state.get("queue", []),
+        key=lambda d: (d.get("scheduled_for") or "9999", d.get("id") or 0),
+    )
+    if not queue:
+        state["queue"] = queue
+        return 0
+    today = now.date()
+    passed = [
+        datetime(today.year, today.month, today.day, hour, minute, tzinfo=IST)
+        for hour, minute in post_times
+    ]
+    passed = [slot for slot in passed if slot <= now]
+    catch_up = False
+    if passed:
+        latest_passed = max(passed)
+        posted_for_slot = False
+        for record in state.get("posted_deals", []):
+            posted_at = record.get("telegram_posted_at")
+            if not posted_at:
+                continue
+            try:
+                when = datetime.fromisoformat(posted_at)
+            except ValueError:
+                continue
+            if when >= latest_passed:
+                posted_for_slot = True
+                break
+        catch_up = not posted_for_slot
+    targets = []
+    if catch_up:
+        targets.append(now)
+    targets.extend(_future_slots(post_times, now, len(queue) - len(targets)))
+    changed = 0
+    for deal, slot in zip(queue, targets):
+        iso = slot.isoformat()
+        if deal.get("scheduled_for") != iso:
+            deal["scheduled_for"] = iso
+            changed += 1
+    state["queue"] = queue
+    if changed:
+        log.info(
+            "Queue reschedule: %d deal(s) earliest slots ki move ayyayi "
+            "(catch-up=%s, first=%s).",
+            changed, catch_up, queue[0].get("scheduled_for"),
+        )
+    return changed
+
+
 def select_due(state, now):
     if state.get("paused"):
         return []
@@ -1065,16 +1146,24 @@ def shopping_score(deal):
     return score
 
 
-def purge_queue(state, dry_run=False):
+def purge_queue(state, dry_run=False, post_times=None, now=None):
     """Remove queued non-shopping deals (blocklist). Returns removed list.
 
     Actions lo state.json clean cheyyadaniki: `bot.py purge-queue`.
     Unknown-shopping deals teeyamu — blocklist match ayinavi matrame.
+    Purge tarvatha migilina deals earliest slots ki compact ga
+    reschedule avuthayi (slot gaps undavu); dry-run lo mutation ledu.
     """
     removed = [d for d in state.get("queue", []) if non_shopping_match(d)]
-    if removed and not dry_run:
-        state["queue"] = [d for d in state.get("queue", [])
-                          if d not in removed]
+    if not dry_run:
+        if removed:
+            state["queue"] = [d for d in state.get("queue", [])
+                              if d not in removed]
+        reschedule_queue(
+            state,
+            post_times or parse_post_times(DEFAULT_POST_TIMES),
+            now or datetime.now(IST),
+        )
     return removed
 
 
@@ -1109,14 +1198,23 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
     remaining slots. Fake price eppudu invent cheyyamu.
     Returns a report dict. In dry-run the state is not mutated.
     """
+    # Total queue cap: `limit` (FETCH_MAX_QUEUE, default 5) queue motham
+    # size cap, prathi fetch ki kotthaga add chese count kadhu. Queue
+    # already cap daggara unte fetch emi add cheyyadu (bloat avvadhu).
+    queue_before = len(state.get("queue", []))
+    room = max(0, limit - queue_before)
     report = {
         "seen": len(candidates), "filtered": 0, "expired": 0,
         "invalid": 0, "duplicates": 0, "queued": 0, "selected": [],
         "affiliate_blocked": 0, "warnings": [],
         "out_of_stock": 0, "no_discount": 0, "no_price": 0,
         "over_price": 0, "offer_only": 0, "fallback_over_price": 0,
-        "not_shopping": 0,
+        "not_shopping": 0, "queue_before": queue_before,
+        "queue_cap": limit, "queue_room": room, "rescheduled": 0,
     }
+    if not dry_run:
+        # Fetch start lone gaps compact cheyyandi (purge tarvatha kuda).
+        report["rescheduled"] = reschedule_queue(state, post_times, now)
     tiers = {1: [], 2: [], 3: []}
     for cand in candidates:
         if non_shopping_match(cand):
@@ -1230,7 +1328,7 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
             report["duplicates"] += 1
             continue
         seen_urls.add(norm)
-        if len(report["selected"]) >= limit:
+        if len(report["selected"]) >= room:
             report["filtered"] += 1
             continue
         if deal.get("offer_only"):
@@ -1247,14 +1345,16 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         "Deal filter stages: seen=%d not_shopping=%d expired=%d "
         "out_of_stock=%d no_discount=%d no_price=%d over_price=%d "
         "invalid=%d not_affiliated=%d duplicates=%d "
-        "offer_only_selected=%d fallback_999=%d selected=%d queued=%d",
+        "offer_only_selected=%d fallback_999=%d selected=%d queued=%d "
+        "queue_before=%d queue_cap=%d rescheduled=%d",
         report["seen"], report["not_shopping"], report["expired"],
         report["out_of_stock"],
         report["no_discount"], report["no_price"], report["over_price"],
         report["invalid"], report["affiliate_blocked"],
         report["duplicates"], report["offer_only"],
         report["fallback_over_price"], len(report["selected"]),
-        report["queued"],
+        report["queued"], report["queue_before"], report["queue_cap"],
+        report["rescheduled"],
     )
     return report
 
@@ -1309,7 +1409,7 @@ def fetch_deals(config, store, opener=None, dry_run=False, now=None, limit=None)
     # Stored on the deal so post-due needs no AI call or key.
     for deal in report["selected"]:
         deal["message_text"] = format_deal_message(config, deal, opener=opener)
-    if not dry_run and report["queued"]:
+    if not dry_run and (report["queued"] or report.get("rescheduled")):
         store.save()
     return report
 
@@ -1337,7 +1437,7 @@ def fetch_cuelinks_deals(config, store, opener=None, dry_run=False,
     report["dry_run"] = dry_run
     for deal in report["selected"]:
         deal["message_text"] = format_deal_message(config, deal, opener=opener)
-    if not dry_run and report["queued"]:
+    if not dry_run and (report["queued"] or report.get("rescheduled")):
         store.save()
     return report
 
@@ -1973,6 +2073,9 @@ def post_due_deals(api, config, store, now=None):
         log.info("Expire ayina %s deal(s) queue nundi teesesanu (post cheyyaledu).",
                  len(expired))
         store.save()
+    # Slot gaps compact + missed slot ki max 1 catch-up (immediate).
+    if reschedule_queue(store.state, config.post_times, now):
+        store.save()
     posted = []
     for deal in select_due(store.state, now):
         try:
@@ -2330,12 +2433,19 @@ def main(argv=None):
             print(f"Max price: {_money(config.max_price_inr)} | Keywords: {', '.join(config.flipkart_keywords)}")
             return 0
         if mode == "purge-queue":
-            removed = purge_queue(store.state, dry_run=args.dry_run)
+            slots_before = {d.get("id"): d.get("scheduled_for")
+                            for d in store.state["queue"]}
+            removed = purge_queue(store.state, dry_run=args.dry_run,
+                                  post_times=config.post_times,
+                                  now=datetime.now(IST))
             for deal in removed:
                 print(f"{'Teesesthanu' if args.dry_run else 'Teesesanu'}: "
                       f"#{deal.get('id', '?')} {deal.get('title', '')} "
                       f"({non_shopping_match(deal)})")
-            if removed and not args.dry_run:
+            rescheduled = any(
+                slots_before.get(d.get("id")) != d.get("scheduled_for")
+                for d in store.state["queue"])
+            if (removed or rescheduled) and not args.dry_run:
                 store.save()
             print(f"Purge complete: {len(removed)} non-shopping deal(s) "
                   f"{'dorikayi (dry-run)' if args.dry_run else 'teeseyabaddayi'}; "
