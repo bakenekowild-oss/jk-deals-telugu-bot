@@ -25,7 +25,11 @@ name: Scheduled deal posts
 
 on:
   schedule:
-    - cron: "30 3,6,9,12,15 * * *"
+    - cron: "32 3 * * *"
+    - cron: "32 6 * * *"
+    - cron: "32 9 * * *"
+    - cron: "32 12 * * *"
+    - cron: "32 15 * * *"
   workflow_dispatch:
 
 permissions:
