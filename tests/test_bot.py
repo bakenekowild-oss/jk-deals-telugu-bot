@@ -161,6 +161,93 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(store.state["posted_urls"], ["https://example.com/fan"])
         self.assertEqual(api.messages[0][0], "-1001234567890")
 
+    def _queued(self, state, deal_id, title, slot, **extra):
+        deal = {"id": deal_id, "title": title, "price": 299.0, "mrp": 599.0,
+                "url": f"https://example.com/{deal_id}",
+                "scheduled_for": slot}
+        deal.update(extra)
+        state["queue"].append(deal)
+        return deal
+
+    def test_purge_reschedules_compactly_no_gaps(self):
+        # 2026-12-19 bug: purge 09/12 occupants teesesthe first deal
+        # 15:00 lone undipoyindi. Ippudu earliest slots ki compact.
+        state = bot.empty_state()
+        self._queued(state, 1, "Picwish Subscription",
+                     "2026-12-19T09:00:00+05:30", merchant="Picwish")
+        self._queued(state, 2, "DreamHost Hosting",
+                     "2026-12-19T12:00:00+05:30", merchant="DreamHost")
+        self._queued(state, 3, "Bluetooth Speaker",
+                     "2026-12-19T15:00:00+05:30")
+        self._queued(state, 4, "Hair Dryer",
+                     "2026-12-19T18:00:00+05:30")
+        removed = bot.purge_queue(state, post_times=TIMES, now=NOW)
+        self.assertEqual([d["id"] for d in removed], [1, 2])
+        self.assertEqual(
+            [d["scheduled_for"] for d in state["queue"]],
+            ["2026-12-19T09:00:00+05:30", "2026-12-19T12:00:00+05:30"])
+
+    def test_catch_up_missed_slot_posts_one_immediately(self):
+        # 10:54 manual run: 09:00 slot miss ayyindi, first deal 15:00.
+        # Catch-up ga okkati immediate post, migilinavi future slots.
+        api, cfg, store = FakeAPI(), make_config(), make_store()
+        self._queued(store.state, 1, "Speaker", "2026-12-19T15:00:00+05:30")
+        self._queued(store.state, 2, "Dryer", "2026-12-19T18:00:00+05:30")
+        self._queued(store.state, 3, "Shoes", "2026-12-19T21:00:00+05:30")
+        now = datetime(2026, 12, 19, 10, 54, tzinfo=IST)
+        posted = bot.post_due_deals(api, cfg, store, now=now)
+        self.assertEqual(posted, [1])
+        self.assertEqual(
+            [d["scheduled_for"] for d in store.state["queue"]],
+            ["2026-12-19T12:00:00+05:30", "2026-12-19T15:00:00+05:30"])
+
+    def test_no_catch_up_when_slot_already_posted(self):
+        # 09:00 post ayipoyindi; 10:54 run 12:00 deal ni early post
+        # cheyyakudadhu.
+        api, cfg, store = FakeAPI(), make_config(), make_store()
+        store.state["posted_deals"] = [{
+            "id": 0, "title": "Old",
+            "telegram_posted_at": "2026-12-19T09:01:00+05:30"}]
+        self._queued(store.state, 1, "Speaker", "2026-12-19T12:00:00+05:30")
+        now = datetime(2026, 12, 19, 10, 54, tzinfo=IST)
+        self.assertEqual(bot.post_due_deals(api, cfg, store, now=now), [])
+        self.assertEqual(store.state["queue"][0]["scheduled_for"],
+                         "2026-12-19T12:00:00+05:30")
+
+    def test_multiple_due_only_one_catch_up_no_burst(self):
+        api, cfg, store = FakeAPI(), make_config(), make_store()
+        self._queued(store.state, 1, "A", "2026-12-19T09:00:00+05:30")
+        self._queued(store.state, 2, "B", "2026-12-19T12:00:00+05:30")
+        self._queued(store.state, 3, "C", "2026-12-19T15:00:00+05:30")
+        now = datetime(2026, 12, 19, 13, 30, tzinfo=IST)
+        self.assertEqual(bot.post_due_deals(api, cfg, store, now=now), [1])
+        self.assertEqual(
+            [d["scheduled_for"] for d in store.state["queue"]],
+            ["2026-12-19T15:00:00+05:30", "2026-12-19T18:00:00+05:30"])
+
+    def test_fetch_queue_cap_total_not_per_run(self):
+        # Queue lo already 4 unte cap 5 ki okkate add avvali; queue 13
+        # varaku bloat avvakudadhu. Malli fetch chesthe 0 add.
+        state = bot.empty_state()
+        for i in range(1, 5):
+            self._queued(state, i, f"Queued {i}",
+                         f"2026-12-19T{6 + 3 * i:02d}:00:00+05:30")
+        state["next_id"] = 5
+        cands = [{
+            "title": f"Speaker {i}", "price": 320, "mrp": 999,
+            "url": f"https://clnk.in/s{i}", "merchant": "Flipkart",
+            "category": "Music", "source": "cuelinks",
+            "require_discount": True, "percent_off": 68,
+        } for i in range(5)]
+        report = bot.process_candidates(state, cands, TIMES, NOW, limit=5)
+        self.assertEqual(report["queued"], 1)
+        self.assertEqual(len(state["queue"]), 5)
+        self.assertEqual(report["queue_before"], 4)
+        self.assertEqual(report["queue_cap"], 5)
+        again = bot.process_candidates(state, cands, TIMES, NOW, limit=5)
+        self.assertEqual(again["queued"], 0)
+        self.assertEqual(len(state["queue"]), 5)
+
 
 class AuthorizationTests(unittest.TestCase):
     def _update(self, user_id, text):
