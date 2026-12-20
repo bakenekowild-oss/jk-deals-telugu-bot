@@ -78,23 +78,25 @@ jobs:
           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
           POST_TIMES_IST: "09:00,12:00,15:00,18:00,21:00"
         run: python3 bot.py post-due
-      # Prathi posted product ki separate Reel+Short. IG/YT secrets
-      # unte matrame run avuthundi; lekapothe honest ga skip.
-      - name: Per-product Reel + Short (if IG/YT secrets set)
+      # Prathi posted product ki separate deals Short, YouTube matrame
+      # (PLATFORM=youtube). Instagram normal 3D Reels kosam separate -
+      # deals video ki IG secrets avasaram ledhu. YT secrets unte matrame
+      # run avuthundi; lekapothe honest ga skip. Upload mundu fresh
+      # stock/price gate verify avvakapothe video post avvadhu.
+      - name: Per-product deals Short, YouTube only (if YT secrets set)
         continue-on-error: true
         env:
-          IG_USER_ID: ${{ secrets.IG_USER_ID }}
-          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          PLATFORM: "youtube"
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
         run: |
-          if [ -n "$IG_ACCESS_TOKEN" ] && [ -n "$YT_REFRESH_TOKEN" ]; then
+          if [ -n "$YT_REFRESH_TOKEN" ]; then
             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
             pip install -q -r requirements.txt
             python3 bot.py video-deals --limit 1
           else
-            echo "IG/YT secrets levu - deals video skip chestunnanu."
+            echo "YT secrets levu - deals Short skip chestunnanu."
           fi
       - name: Commit updated state
         run: |

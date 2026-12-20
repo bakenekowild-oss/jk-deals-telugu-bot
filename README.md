@@ -189,18 +189,33 @@ motham cap — queue full unte fetch kottha deals add cheyyadu.
 Local test: `python3 bot.py fetch-cuelinks --dry-run` (queue cheyyadu,
 candidates matrame chupistundi).
 
-### Per-product Reel + Short (same repo, FREE)
+### Per-product deals Short — YouTube matrame (same repo, FREE)
 
-Telegram lo post ayina **prathi product ki separate Reel (@jkeditalz_) +
-Short (@Jkeditalz)**. Video lo aa product image, exact title/price/MRP/
-seller matrame untayi — invented benefit/stock claim ledhu, image lekapothe
-video aaguthundi (vere/gradient image vadadhu). Cuelinks offer ki image
-lekapothe product page `og:image` theesthundi. Roju cap 5, prathi workflow
-run lo 1 product. Placeholder/sample deals reject avuthayi.
+Plan (2026-12-20): deals video **YouTube Shorts matrame** (`PLATFORM=youtube`
+default). Instagram normal 3D Reels kosam separate — deals video ki IG
+secrets avasaram ledhu. `PLATFORM=instagram` leda `PLATFORM=both` pedithe
+aa platform(s) ki kuda post avuthundi, appudu matrame IG secrets kavali.
 
-GitHub Secrets: `IG_USER_ID`, `IG_ACCESS_TOKEN`, `YT_CLIENT_ID`,
-`YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` (chat lo pampoddu). Secrets lekapothe
-video step honest ga skip avuthundi. Local dry-run:
+Telegram lo post ayina **prathi product ki separate Short (@Jkeditalz)**.
+Video lo aa product image, exact title/price/MRP/seller matrame untayi —
+invented benefit/stock claim ledhu, image lekapothe video aaguthundi
+(vere/gradient image vadadhu). Cuelinks offer ki image lekapothe product
+page `og:image` theesthundi. Roju cap 5, prathi workflow run lo 1 product.
+Placeholder/sample deals reject avuthayi. Caption lo `#ad` untundi.
+
+**Fresh stock/price gate (check-before-action):** real mode lo upload mundu
+`destination_url` page fetch chesi JSON-LD Product offers check chestundi —
+availability `InStock` undali, page price deal price ki 10% lopala undali.
+Out-of-stock, price teda ekkuva, leda verify avvalekapothe (fetch fail,
+`destination_url` ledhu, JSON-LD offers levu) video post avvadhu, skip
+avuthundi. **Honest limit:** JSON-LD Product offers leni pages — chala
+Amazon product pages laantivi — verify avvalevu kabatti skip avuthayi;
+unchecked ga post cheyyamu. Dry-run lo gate run avvadhu.
+
+GitHub Secrets (YouTube-only default ki): `YT_CLIENT_ID`,
+`YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` matrame (chat lo pampoddu).
+`IG_USER_ID`/`IG_ACCESS_TOKEN` kevalam `PLATFORM=instagram/both` ki.
+Secrets lekapothe video step honest ga skip avuthundi. Local dry-run:
 `python3 bot.py video-deals --dry-run --limit 1` (post cheyyadhu).
 
 **Cuelinks 403 vasthe:** docs prakaram 403 = API key ki scope ledhu
@@ -386,13 +401,13 @@ Tests network/token lekunda run avuthayi (mock HTTP/API).
 
 ## Files
 - `bot.py` — full bot + automatic deal search (Python standard library matrame)
-- `video/` — per-product Reel+Short job (edge-tts + ffmpeg, `requirements.txt`)
+- `video/` — per-product deals Short job (PLATFORM=youtube default) (edge-tts + ffmpeg, `requirements.txt`)
 - `tests/test_bot.py`, `tests/test_fetch.py, tests/test_cuelinks_groq.py` — automated tests
 - `.env.example` — env var names (real values pettakandi)
 - `.github/workflows/scheduled-post.yml` — free GitHub Actions fetch + post
 - `state.json` — queue state (fake deals levu, empty ga start avuthundi)
 
-## Per-product Reel/Short pictures
+## Per-product deals video pictures
 Prathi scene ki adhe product vere picture: deal image + product page gallery
 (JSON-LD/og/twitter/img srcset) nunchi max 5 same-product images, logos/icons/
 chinna images filter, hash dedupe. Real product image lekapothe video aaguthundi.
