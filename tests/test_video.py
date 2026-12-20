@@ -17,7 +17,10 @@ class VideoTests(unittest.TestCase):
             self.assertIn(x, t)
         for bad in ("daily use", "super useful", "stock takkuva", "best quality"):
             self.assertNotIn(bad, t.lower())
-        self.assertIn("#ad", caption(DEAL))
+        cap = caption(DEAL)
+        self.assertTrue(cap.startswith("#ad\n"))
+        self.assertIn("https://clnk.in/abc", cap)
+        self.assertIn("https://t.me/JKDealsTelugu", cap)
         self.assertIn("JK Deals Telugu", caption(DEAL))
         self.assertIn("320", yt_title(DEAL))
 
@@ -39,7 +42,8 @@ class VideoTests(unittest.TestCase):
             r = vm.process_deal(deal, state, "/tmp/vstate.json",
                                 video_fn=fake_video,
                                 ig_fn=lambda v, c: ig.append(v) or "ig1",
-                                yt_fn=lambda v, t, c: yt.append(v) or "yt1")
+                                yt_fn=lambda v, t, c: yt.append(v) or "yt1",
+                                verify_fn=lambda d: [])
             self.assertEqual(r["status"], "posted")
         self.assertEqual(videos, ["Bluetooth Speaker 10W", "Hair Dryer"])
         self.assertEqual(len(ig), 2); self.assertEqual(len(yt), 2)
@@ -99,3 +103,137 @@ class GalleryTests(unittest.TestCase):
                 collect_product_images({**DEAL, "image_url": "",
                                         "destination_url": ""},
                                        os.path.join(td, "w2"))
+
+
+import json as _json
+from unittest import mock as _mock
+
+def _page(availability="https://schema.org/InStock", price=320):
+    ld = {"@context": "https://schema.org", "@type": "Product",
+          "name": "Bluetooth Speaker 10W",
+          "offers": {"@type": "Offer", "priceCurrency": "INR",
+                     "price": price, "availability": availability}}
+    return ('<html><head><script type="application/ld+json">'
+            + _json.dumps(ld) + "</script></head><body>x</body></html>")
+
+def _fresh_state():
+    return {"posted_deals": [dict(DEAL)],
+            "video": {"used": [], "posted": {},
+                      "daily": {"date": "", "count": 0}}}
+
+class YoutubeOnlyTests(unittest.TestCase):
+    def test_parse_platform_default_and_both_and_bad(self):
+        with _mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(vm.parse_platform(), ("youtube",))
+            self.assertEqual(vm.parse_platform("both"),
+                             ("instagram", "youtube"))
+            self.assertEqual(vm.parse_platform("instagram"), ("instagram",))
+            with self.assertRaises(ValueError):
+                vm.parse_platform("telegram")
+        with _mock.patch.dict(os.environ, {"PLATFORM": "instagram"}):
+            self.assertEqual(vm.parse_platform(), ("instagram",))
+
+    def test_real_posters_youtube_needs_no_ig_secrets(self):
+        env = {"YT_CLIENT_ID": "x", "YT_CLIENT_SECRET": "y",
+               "YT_REFRESH_TOKEN": "z"}  # IG secrets levu
+        with _mock.patch.dict(os.environ, env, clear=True):
+            ig_fn, yt_fn, missing = vm.real_posters("youtube")
+            self.assertIsNone(ig_fn)
+            self.assertIsNotNone(yt_fn)
+            self.assertEqual(missing, [])
+            # both ante IG secrets kuda kavali
+            ig_fn, yt_fn, missing = vm.real_posters("both")
+            self.assertIsNone(ig_fn); self.assertIsNone(yt_fn)
+            self.assertEqual(missing, ["IG_USER_ID", "IG_ACCESS_TOKEN"])
+
+    def test_youtube_only_posts_and_counts_done(self):
+        state = _fresh_state()
+        yt = []
+        r = vm.process_deal(
+            dict(DEAL), state, "/tmp/vstate-yt.json",
+            video_fn=lambda d, out, workdir=None: out,
+            ig_fn=None,  # Instagram select cheyyaledhu - call avvakudadhu
+            yt_fn=lambda v, t, c: yt.append(v) or "yt-only-1",
+            verify_fn=lambda d: [])
+        self.assertEqual(r["status"], "posted")
+        self.assertEqual(len(yt), 1)
+        self.assertEqual(r["posted"], {"youtube": "yt-only-1"})
+        self.assertEqual(state["video"]["used"], ["7"])
+        self.assertEqual(state["video"]["daily"]["count"], 1)
+        self.assertEqual(vm.eligible(state), [])
+
+    def test_no_platform_selected_rejected(self):
+        r = vm.process_deal(dict(DEAL), _fresh_state(), "/tmp/vstate-yt.json",
+                            video_fn=lambda d, out, workdir=None: out,
+                            ig_fn=None, yt_fn=None,
+                            verify_fn=lambda d: [])
+        self.assertEqual(r["status"], "rejected")
+
+    def test_dry_run_skips_gate_and_posting(self):
+        def boom(deal):
+            raise AssertionError("dry-run lo gate run avvakudadhu")
+        r = vm.process_deal(dict(DEAL), _fresh_state(), "/tmp/vstate-yt.json",
+                            dry_run=True,
+                            video_fn=lambda d, out, workdir=None: out,
+                            verify_fn=boom)
+        self.assertEqual(r["status"], "dry-run")
+
+class StockGateTests(unittest.TestCase):
+    def _process(self, verify_fn):
+        state = _fresh_state()
+        calls = []
+        r = vm.process_deal(
+            dict(DEAL), state, "/tmp/vstate-gate.json",
+            video_fn=lambda d, out, workdir=None: calls.append("video") or out,
+            ig_fn=None,
+            yt_fn=lambda v, t, c: calls.append("yt") or "yt1",
+            verify_fn=verify_fn)
+        return r, state, calls
+
+    def test_gate_pass_instock_same_price(self):
+        self.assertEqual(
+            vm.verify_fresh_stock(dict(DEAL),
+                                  fetch_fn=lambda u, t: _page()), [])
+        # 10% lopala price teda ok (320 -> 345)
+        self.assertEqual(
+            vm.verify_fresh_stock(dict(DEAL),
+                                  fetch_fn=lambda u, t: _page(price="345.00")),
+            [])
+        r, state, calls = self._process(lambda d: [])
+        self.assertEqual(r["status"], "posted")
+        self.assertEqual(calls, ["video", "yt"])
+
+    def test_gate_rejects_out_of_stock(self):
+        problems = vm.verify_fresh_stock(
+            dict(DEAL),
+            fetch_fn=lambda u, t: _page("https://schema.org/OutOfStock"))
+        self.assertTrue(any("out of stock" in p for p in problems))
+        r, state, calls = self._process(lambda d: problems)
+        self.assertEqual(r["status"], "rejected")
+        self.assertEqual(calls, [])  # video/upload rendu avvaledu
+        self.assertEqual(state["video"]["used"], [])
+
+    def test_gate_rejects_price_mismatch(self):
+        problems = vm.verify_fresh_stock(
+            dict(DEAL), fetch_fn=lambda u, t: _page(price=499))
+        self.assertTrue(any("price teda" in p for p in problems))
+        r, _, calls = self._process(lambda d: problems)
+        self.assertEqual(r["status"], "rejected")
+        self.assertEqual(calls, [])
+
+    def test_gate_rejects_unverifiable(self):
+        # destination_url ledhu
+        self.assertTrue(vm.verify_fresh_stock({**DEAL, "destination_url": ""}))
+        # fetch fail
+        def fail(url, timeout):
+            raise OSError("network down")
+        self.assertTrue(vm.verify_fresh_stock(dict(DEAL), fetch_fn=fail))
+        # JSON-LD leni page (Amazon laantidi) - verify avvaledu, skip
+        self.assertTrue(vm.verify_fresh_stock(
+            dict(DEAL), fetch_fn=lambda u, t: "<html>no json-ld</html>"))
+        # availability ledhu
+        self.assertTrue(vm.verify_fresh_stock(
+            dict(DEAL), fetch_fn=lambda u, t: _page(availability="")))
+        r, _, calls = self._process(lambda d: ["verify avvaledu"])
+        self.assertEqual(r["status"], "rejected")
+        self.assertEqual(calls, [])

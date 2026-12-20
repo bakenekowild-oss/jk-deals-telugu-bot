@@ -74,15 +74,17 @@ def script_text(deal):
 
 def caption(deal):
     d = discount(deal)
-    lines = [f"🔥 {deal['title']} — ₹{money(deal['price'])} matrame! 😱"]
+    lines = ["#ad",
+             f"🔥 {deal['title']} — ₹{money(deal['price'])} matrame! 😱"]
     if deal.get("mrp") and d:
         lines.append(f"MRP ₹{money(deal['mrp'])} | {d}% OFF | {seller(deal)}")
     elif seller(deal):
         lines.append(seller(deal))
-    lines += ["", "🛍️ Buy link Telegram lo: https://t.me/JKDealsTelugu",
+    lines += ["", f"🛍️ Buy link (affiliate): {deal['url']}",
+              "📢 Daily deals Telegram lo: https://t.me/JKDealsTelugu",
               "👉 Roju best deals kosam JK Deals Telugu join avandi!",
               "🎬 Telugu 3D Stories: @jkeditalz_ | YouTube @Jkeditalz", "",
-              "Prices change avuthayi, buy chese mundu check cheyandi. #ad",
+              "Prices change avuthayi, buy chese mundu check cheyandi.",
               "#JKDealsTelugu #TeluguDeals #DealOfTheDay #ShoppingDeals "
               "#TeluguShopping #LootDeal #PriceDrop"]
     return "\n".join(lines)

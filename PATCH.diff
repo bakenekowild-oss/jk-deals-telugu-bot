@@ -1,0 +1,595 @@
+diff --git a/.env.example b/.env.example
+index c91ac06..57d05e9 100644
+--- a/.env.example
++++ b/.env.example
+@@ -51,7 +51,11 @@ GROQ_MODEL=openai/gpt-oss-120b
+ 
+ # Cuelinks channel ID (My Channels lo ID; secret kaadhu, GitHub Variable ga pettachu)
+ CUELINKS_CHANNEL_ID=
+-# --- Per-product Reel+Short (video job, secrets matrame) ---
++# --- Per-product deals video (video job, secrets matrame) ---
++# PLATFORM: youtube (default, deals Shorts matrame) / instagram / both
++# Instagram normal 3D Reels kosam separate; youtube ki IG secrets avasaram ledhu
++PLATFORM=youtube
++# Kevalam PLATFORM=instagram/both ki matrame
+ IG_USER_ID=
+ IG_ACCESS_TOKEN=
+ YT_CLIENT_ID=
+diff --git a/.github/workflows/scheduled-post.yml b/.github/workflows/scheduled-post.yml
+index 746f5df..250d006 100644
+--- a/.github/workflows/scheduled-post.yml
++++ b/.github/workflows/scheduled-post.yml
+@@ -73,23 +73,25 @@ jobs:
+           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+           POST_TIMES_IST: "09:00,12:00,15:00,18:00,21:00"
+         run: python3 bot.py post-due
+-      # Prathi posted product ki separate Reel+Short. IG/YT secrets
+-      # unte matrame run avuthundi; lekapothe honest ga skip.
+-      - name: Per-product Reel + Short (if IG/YT secrets set)
++      # Prathi posted product ki separate deals Short, YouTube matrame
++      # (PLATFORM=youtube). Instagram normal 3D Reels kosam separate -
++      # deals video ki IG secrets avasaram ledhu. YT secrets unte matrame
++      # run avuthundi; lekapothe honest ga skip. Upload mundu fresh
++      # stock/price gate verify avvakapothe video post avvadhu.
++      - name: Per-product deals Short, YouTube only (if YT secrets set)
+         continue-on-error: true
+         env:
+-          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+-          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
++          PLATFORM: "youtube"
+           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+         run: |
+-          if [ -n "$IG_ACCESS_TOKEN" ] && [ -n "$YT_REFRESH_TOKEN" ]; then
++          if [ -n "$YT_REFRESH_TOKEN" ]; then
+             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+             pip install -q -r requirements.txt
+             python3 bot.py video-deals --limit 1
+           else
+-            echo "IG/YT secrets levu - deals video skip chestunnanu."
++            echo "YT secrets levu - deals Short skip chestunnanu."
+           fi
+       - name: Commit updated state
+         run: |
+diff --git a/README.md b/README.md
+index e4d1eb3..af8aff4 100644
+--- a/README.md
++++ b/README.md
+@@ -189,18 +189,33 @@ motham cap — queue full unte fetch kottha deals add cheyyadu.
+ Local test: `python3 bot.py fetch-cuelinks --dry-run` (queue cheyyadu,
+ candidates matrame chupistundi).
+ 
+-### Per-product Reel + Short (same repo, FREE)
+-
+-Telegram lo post ayina **prathi product ki separate Reel (@jkeditalz_) +
+-Short (@Jkeditalz)**. Video lo aa product image, exact title/price/MRP/
+-seller matrame untayi — invented benefit/stock claim ledhu, image lekapothe
+-video aaguthundi (vere/gradient image vadadhu). Cuelinks offer ki image
+-lekapothe product page `og:image` theesthundi. Roju cap 5, prathi workflow
+-run lo 1 product. Placeholder/sample deals reject avuthayi.
+-
+-GitHub Secrets: `IG_USER_ID`, `IG_ACCESS_TOKEN`, `YT_CLIENT_ID`,
+-`YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` (chat lo pampoddu). Secrets lekapothe
+-video step honest ga skip avuthundi. Local dry-run:
++### Per-product deals Short — YouTube matrame (same repo, FREE)
++
++Plan (2026-12-20): deals video **YouTube Shorts matrame** (`PLATFORM=youtube`
++default). Instagram normal 3D Reels kosam separate — deals video ki IG
++secrets avasaram ledhu. `PLATFORM=instagram` leda `PLATFORM=both` pedithe
++aa platform(s) ki kuda post avuthundi, appudu matrame IG secrets kavali.
++
++Telegram lo post ayina **prathi product ki separate Short (@Jkeditalz)**.
++Video lo aa product image, exact title/price/MRP/seller matrame untayi —
++invented benefit/stock claim ledhu, image lekapothe video aaguthundi
++(vere/gradient image vadadhu). Cuelinks offer ki image lekapothe product
++page `og:image` theesthundi. Roju cap 5, prathi workflow run lo 1 product.
++Placeholder/sample deals reject avuthayi. Caption lo `#ad` untundi.
++
++**Fresh stock/price gate (check-before-action):** real mode lo upload mundu
++`destination_url` page fetch chesi JSON-LD Product offers check chestundi —
++availability `InStock` undali, page price deal price ki 10% lopala undali.
++Out-of-stock, price teda ekkuva, leda verify avvalekapothe (fetch fail,
++`destination_url` ledhu, JSON-LD offers levu) video post avvadhu, skip
++avuthundi. **Honest limit:** JSON-LD Product offers leni pages — chala
++Amazon product pages laantivi — verify avvalevu kabatti skip avuthayi;
++unchecked ga post cheyyamu. Dry-run lo gate run avvadhu.
++
++GitHub Secrets (YouTube-only default ki): `YT_CLIENT_ID`,
++`YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` matrame (chat lo pampoddu).
++`IG_USER_ID`/`IG_ACCESS_TOKEN` kevalam `PLATFORM=instagram/both` ki.
++Secrets lekapothe video step honest ga skip avuthundi. Local dry-run:
+ `python3 bot.py video-deals --dry-run --limit 1` (post cheyyadhu).
+ 
+ **Cuelinks 403 vasthe:** docs prakaram 403 = API key ki scope ledhu
+@@ -386,13 +401,13 @@ Tests network/token lekunda run avuthayi (mock HTTP/API).
+ 
+ ## Files
+ - `bot.py` — full bot + automatic deal search (Python standard library matrame)
+-- `video/` — per-product Reel+Short job (edge-tts + ffmpeg, `requirements.txt`)
++- `video/` — per-product deals Short job (PLATFORM=youtube default) (edge-tts + ffmpeg, `requirements.txt`)
+ - `tests/test_bot.py`, `tests/test_fetch.py, tests/test_cuelinks_groq.py` — automated tests
+ - `.env.example` — env var names (real values pettakandi)
+ - `.github/workflows/scheduled-post.yml` — free GitHub Actions fetch + post
+ - `state.json` — queue state (fake deals levu, empty ga start avuthundi)
+ 
+-## Per-product Reel/Short pictures
++## Per-product deals video pictures
+ Prathi scene ki adhe product vere picture: deal image + product page gallery
+ (JSON-LD/og/twitter/img srcset) nunchi max 5 same-product images, logos/icons/
+ chinna images filter, hash dedupe. Real product image lekapothe video aaguthundi.
+diff --git a/tests/test_video.py b/tests/test_video.py
+index b2b0bac..87e2ad7 100644
+--- a/tests/test_video.py
++++ b/tests/test_video.py
+@@ -39,7 +39,8 @@ class VideoTests(unittest.TestCase):
+             r = vm.process_deal(deal, state, "/tmp/vstate.json",
+                                 video_fn=fake_video,
+                                 ig_fn=lambda v, c: ig.append(v) or "ig1",
+-                                yt_fn=lambda v, t, c: yt.append(v) or "yt1")
++                                yt_fn=lambda v, t, c: yt.append(v) or "yt1",
++                                verify_fn=lambda d: [])
+             self.assertEqual(r["status"], "posted")
+         self.assertEqual(videos, ["Bluetooth Speaker 10W", "Hair Dryer"])
+         self.assertEqual(len(ig), 2); self.assertEqual(len(yt), 2)
+@@ -99,3 +100,137 @@ class GalleryTests(unittest.TestCase):
+                 collect_product_images({**DEAL, "image_url": "",
+                                         "destination_url": ""},
+                                        os.path.join(td, "w2"))
++
++
++import json as _json
++from unittest import mock as _mock
++
++def _page(availability="https://schema.org/InStock", price=320):
++    ld = {"@context": "https://schema.org", "@type": "Product",
++          "name": "Bluetooth Speaker 10W",
++          "offers": {"@type": "Offer", "priceCurrency": "INR",
++                     "price": price, "availability": availability}}
++    return ('<html><head><script type="application/ld+json">'
++            + _json.dumps(ld) + "</script></head><body>x</body></html>")
++
++def _fresh_state():
++    return {"posted_deals": [dict(DEAL)],
++            "video": {"used": [], "posted": {},
++                      "daily": {"date": "", "count": 0}}}
++
++class YoutubeOnlyTests(unittest.TestCase):
++    def test_parse_platform_default_and_both_and_bad(self):
++        with _mock.patch.dict(os.environ, {}, clear=True):
++            self.assertEqual(vm.parse_platform(), ("youtube",))
++            self.assertEqual(vm.parse_platform("both"),
++                             ("instagram", "youtube"))
++            self.assertEqual(vm.parse_platform("instagram"), ("instagram",))
++            with self.assertRaises(ValueError):
++                vm.parse_platform("telegram")
++        with _mock.patch.dict(os.environ, {"PLATFORM": "instagram"}):
++            self.assertEqual(vm.parse_platform(), ("instagram",))
++
++    def test_real_posters_youtube_needs_no_ig_secrets(self):
++        env = {"YT_CLIENT_ID": "x", "YT_CLIENT_SECRET": "y",
++               "YT_REFRESH_TOKEN": "z"}  # IG secrets levu
++        with _mock.patch.dict(os.environ, env, clear=True):
++            ig_fn, yt_fn, missing = vm.real_posters("youtube")
++            self.assertIsNone(ig_fn)
++            self.assertIsNotNone(yt_fn)
++            self.assertEqual(missing, [])
++            # both ante IG secrets kuda kavali
++            ig_fn, yt_fn, missing = vm.real_posters("both")
++            self.assertIsNone(ig_fn); self.assertIsNone(yt_fn)
++            self.assertEqual(missing, ["IG_USER_ID", "IG_ACCESS_TOKEN"])
++
++    def test_youtube_only_posts_and_counts_done(self):
++        state = _fresh_state()
++        yt = []
++        r = vm.process_deal(
++            dict(DEAL), state, "/tmp/vstate-yt.json",
++            video_fn=lambda d, out, workdir=None: out,
++            ig_fn=None,  # Instagram select cheyyaledhu - call avvakudadhu
++            yt_fn=lambda v, t, c: yt.append(v) or "yt-only-1",
++            verify_fn=lambda d: [])
++        self.assertEqual(r["status"], "posted")
++        self.assertEqual(len(yt), 1)
++        self.assertEqual(r["posted"], {"youtube": "yt-only-1"})
++        self.assertEqual(state["video"]["used"], ["7"])
++        self.assertEqual(state["video"]["daily"]["count"], 1)
++        self.assertEqual(vm.eligible(state), [])
++
++    def test_no_platform_selected_rejected(self):
++        r = vm.process_deal(dict(DEAL), _fresh_state(), "/tmp/vstate-yt.json",
++                            video_fn=lambda d, out, workdir=None: out,
++                            ig_fn=None, yt_fn=None,
++                            verify_fn=lambda d: [])
++        self.assertEqual(r["status"], "rejected")
++
++    def test_dry_run_skips_gate_and_posting(self):
++        def boom(deal):
++            raise AssertionError("dry-run lo gate run avvakudadhu")
++        r = vm.process_deal(dict(DEAL), _fresh_state(), "/tmp/vstate-yt.json",
++                            dry_run=True,
++                            video_fn=lambda d, out, workdir=None: out,
++                            verify_fn=boom)
++        self.assertEqual(r["status"], "dry-run")
++
++class StockGateTests(unittest.TestCase):
++    def _process(self, verify_fn):
++        state = _fresh_state()
++        calls = []
++        r = vm.process_deal(
++            dict(DEAL), state, "/tmp/vstate-gate.json",
++            video_fn=lambda d, out, workdir=None: calls.append("video") or out,
++            ig_fn=None,
++            yt_fn=lambda v, t, c: calls.append("yt") or "yt1",
++            verify_fn=verify_fn)
++        return r, state, calls
++
++    def test_gate_pass_instock_same_price(self):
++        self.assertEqual(
++            vm.verify_fresh_stock(dict(DEAL),
++                                  fetch_fn=lambda u, t: _page()), [])
++        # 10% lopala price teda ok (320 -> 345)
++        self.assertEqual(
++            vm.verify_fresh_stock(dict(DEAL),
++                                  fetch_fn=lambda u, t: _page(price="345.00")),
++            [])
++        r, state, calls = self._process(lambda d: [])
++        self.assertEqual(r["status"], "posted")
++        self.assertEqual(calls, ["video", "yt"])
++
++    def test_gate_rejects_out_of_stock(self):
++        problems = vm.verify_fresh_stock(
++            dict(DEAL),
++            fetch_fn=lambda u, t: _page("https://schema.org/OutOfStock"))
++        self.assertTrue(any("out of stock" in p for p in problems))
++        r, state, calls = self._process(lambda d: problems)
++        self.assertEqual(r["status"], "rejected")
++        self.assertEqual(calls, [])  # video/upload rendu avvaledu
++        self.assertEqual(state["video"]["used"], [])
++
++    def test_gate_rejects_price_mismatch(self):
++        problems = vm.verify_fresh_stock(
++            dict(DEAL), fetch_fn=lambda u, t: _page(price=499))
++        self.assertTrue(any("price teda" in p for p in problems))
++        r, _, calls = self._process(lambda d: problems)
++        self.assertEqual(r["status"], "rejected")
++        self.assertEqual(calls, [])
++
++    def test_gate_rejects_unverifiable(self):
++        # destination_url ledhu
++        self.assertTrue(vm.verify_fresh_stock({**DEAL, "destination_url": ""}))
++        # fetch fail
++        def fail(url, timeout):
++            raise OSError("network down")
++        self.assertTrue(vm.verify_fresh_stock(dict(DEAL), fetch_fn=fail))
++        # JSON-LD leni page (Amazon laantidi) - verify avvaledu, skip
++        self.assertTrue(vm.verify_fresh_stock(
++            dict(DEAL), fetch_fn=lambda u, t: "<html>no json-ld</html>"))
++        # availability ledhu
++        self.assertTrue(vm.verify_fresh_stock(
++            dict(DEAL), fetch_fn=lambda u, t: _page(availability="")))
++        r, _, calls = self._process(lambda d: ["verify avvaledu"])
++        self.assertEqual(r["status"], "rejected")
++        self.assertEqual(calls, [])
+diff --git a/video/main.py b/video/main.py
+index 70a249f..12c551a 100644
+--- a/video/main.py
++++ b/video/main.py
+@@ -1,19 +1,28 @@
+ #!/usr/bin/env python3
+-"""Prathi posted product ki separate Reel + Short (same repo job).
++"""Prathi posted product ki separate deals video (same repo job).
+ 
++Default PLATFORM=youtube: deals Shorts matrame YouTube ki. Instagram
++normal 3D Reels kosam separate, deals video ki IG secrets avasaram ledhu.
++PLATFORM=instagram leda both kuda support undi.
+ Source: bot state.json lo posted_deals (Telegram lo post ayina exact deals).
+ Prathi deal ki thana own video; roju cap 5. Partial success record
+ state.json video.posted lo untundi, duplicate post avvadhu.
+ Placeholder/sample/no-image deals reject. Secrets env matrame.
+-Usage: python3 -m video.main [--dry-run] [--limit N]
+-       python3 bot.py video-deals [--dry-run] [--limit N]
++Real mode lo upload mundu fresh stock/price gate: destination_url page
++JSON-LD Product offers lo InStock + price (deal price ki 10% lopala)
++confirm avvakapothe post cheyyamu (check-before-action). Verify avvaleni
++page (JSON-LD leni Amazon page laantidi) kuda skip avuthundi.
++Usage: python3 -m video.main [--dry-run] [--limit N] [--platform youtube]
++       python3 bot.py video-deals [--dry-run] [--limit N]  (PLATFORM env)
+ """
+ import argparse
+ import datetime
+ import json
+ import os
++import re
+ import sys
+ import time
++import urllib.request
+ 
+ try:
+     from .make_video import caption, make_video, seller, yt_title
+@@ -26,6 +35,44 @@ MAX_PER_DAY = 5
+ IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+ PLACEHOLDER = ("example.com", "example.org", "placeholder", "replace-with",
+                "your-link", "xxxx")
++PLATFORM_SECRETS = {
++    "instagram": ("IG_USER_ID", "IG_ACCESS_TOKEN"),
++    "youtube": ("YT_CLIENT_ID", "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN"),
++}
++PRICE_TOLERANCE = 0.10  # page price deal price ki 10% lopala undali
++FETCH_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
++            "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
++
++
++def parse_platform(value=None):
++    """PLATFORM value -> ('youtube',) / ('instagram',) / rendu.
++
++    None/empty ante default youtube (deals Shorts matrame; IG normal
++    3D Reels kosam). 'both' leda comma list kuda ok. Tappu value ante
++    ValueError - tappu platform ki post cheyyamu.
++    """
++    if value is None:
++        value = os.environ.get("PLATFORM", "")
++    if isinstance(value, (list, tuple, set)):
++        parts = [str(p).strip().lower() for p in value]
++    else:
++        parts = [p.strip().lower() for p in str(value).split(",")]
++    parts = [p for p in parts if p]
++    if not parts:
++        return ("youtube",)
++    selected = []
++    for part in parts:
++        if part == "both":
++            candidates = ("instagram", "youtube")
++        elif part in PLATFORM_SECRETS:
++            candidates = (part,)
++        else:
++            raise ValueError(
++                f"PLATFORM tappu: {part!r} (youtube/instagram/both matrame)")
++        for c in candidates:
++            if c not in selected:
++                selected.append(c)
++    return tuple(selected)
+ 
+ 
+ def load_state(path):
+@@ -81,6 +128,102 @@ def validate_deal(deal, real_mode=True):
+     return problems
+ 
+ 
++def _fetch_page(url, timeout=15):
++    req = urllib.request.Request(url, headers={
++        "User-Agent": FETCH_UA,
++        "Accept": "text/html,application/xhtml+xml",
++        "Accept-Language": "en-IN,en;q=0.9",
++    })
++    with urllib.request.urlopen(req, timeout=timeout) as resp:
++        return resp.read(2_000_000).decode("utf-8", "ignore")
++
++
++def _price_value(raw):
++    if isinstance(raw, (int, float)):
++        return float(raw)
++    if isinstance(raw, str):
++        cleaned = re.sub(r"[^0-9.]", "", raw.replace(",", ""))
++        try:
++            return float(cleaned) if cleaned else None
++        except ValueError:
++            return None
++    return None
++
++
++def _product_offers(node, offers):
++    if isinstance(node, list):
++        for item in node:
++            _product_offers(item, offers)
++    elif isinstance(node, dict):
++        types = node.get("@type")
++        types = types if isinstance(types, list) else [types]
++        if "Product" in types and node.get("offers") is not None:
++            raw = node["offers"]
++            offers.extend(raw if isinstance(raw, list) else [raw])
++        for value in node.values():
++            if isinstance(value, (dict, list)):
++                _product_offers(value, offers)
++
++
++def parse_jsonld_offers(html):
++    """Page HTML nunchi JSON-LD Product offers list. Parse fail = []."""
++    offers = []
++    for block in re.findall(
++            r"<script[^>]*type=[\"']application/ld\+json[\"'][^>]*>"
++            r"(.*?)</script>", html or "", re.S | re.I):
++        try:
++            _product_offers(json.loads(block.strip()), offers)
++        except (ValueError, TypeError):
++            continue
++    return [o for o in offers if isinstance(o, dict)]
++
++
++def verify_fresh_stock(deal, fetch_fn=None, timeout=15):
++    """Upload mundu fresh stock/price gate. Problems list return chestundi;
++    empty list ante matrame pass. Verify avvakapothe reject (never upload):
++    destination_url ledhu, fetch/parse fail, JSON-LD Product offers levu
++    (JSON-LD leni Amazon page laantivi skip avuthayi), availability
++    InStock kaadhu, leda page price deal price kante 10% ekkuva teda.
++    """
++    url = str(deal.get("destination_url") or "").strip()
++    if not url.startswith("https://"):
++        return ["fresh stock verify avvaledu: destination_url ledhu/https kaadhu"]
++    try:
++        html = (fetch_fn or _fetch_page)(url, timeout)
++    except Exception as e:  # noqa: BLE001 - fetch fail ante verify avvaledu
++        return [f"fresh stock verify avvaledu: page fetch fail ({e})"]
++    offers = parse_jsonld_offers(html)
++    if not offers:
++        return ["fresh stock verify avvaledu: page lo JSON-LD Product "
++                "offers levu"]
++    deal_price = deal.get("price")
++    in_stock_prices = []
++    saw_availability = False
++    for offer in offers:
++        availability = str(offer.get("availability") or "").strip()
++        if availability:
++            saw_availability = True
++        if availability.rstrip("/").rsplit("/", 1)[-1].lower() != "instock":
++            continue
++        price = _price_value(offer.get("price", offer.get("lowPrice")))
++        if price is None and isinstance(offer.get("priceSpecification"), dict):
++            price = _price_value(offer["priceSpecification"].get("price"))
++        in_stock_prices.append(price)
++    if not in_stock_prices:
++        if saw_availability:
++            return ["out of stock: page availability InStock kaadhu"]
++        return ["fresh stock verify avvaledu: offers lo availability ledhu"]
++    priced = [p for p in in_stock_prices if p is not None and p > 0]
++    if not priced:
++        return ["fresh stock verify avvaledu: InStock offer lo price ledhu"]
++    if isinstance(deal_price, (int, float)) and deal_price > 0 and any(
++            abs(p - deal_price) <= PRICE_TOLERANCE * deal_price
++            for p in priced):
++        return []
++    return [f"price teda ekkuva: page Rs.{priced[0]:g}, deal Rs.{deal_price} "
++            f"(10% lopala ledhu)"]
++
++
+ def eligible(state):
+     v = video_state(state)
+     deals = state.get("posted_deals", [])
+@@ -99,10 +242,26 @@ def daily_remaining(v):
+ 
+ 
+ def process_deal(deal, state, state_path, dry_run=False, video_fn=make_video,
+-                 ig_fn=None, yt_fn=None):
++                 ig_fn=None, yt_fn=None, verify_fn=None):
++    """ig_fn/yt_fn None ante aa platform select cheyyaledhu, skip chestamu;
++    select ayina platform(s) post ayithe deal done ga count avuthundi.
++    verify_fn(deal) -> problems list (empty = pass); None ante real fresh
++    stock/price gate. Dry-run lo gate ledhu, post ledhu."""
+     problems = validate_deal(deal, real_mode=not dry_run)
+     if problems:
+         return {"id": deal_key(deal), "status": "rejected", "problems": problems}
++    if not dry_run:
++        if ig_fn is None and yt_fn is None:
++            return {"id": deal_key(deal), "status": "rejected",
++                    "problems": ["post cheyyadaniki platform ledhu "
++                                 "(ig_fn/yt_fn rendu None)"]}
++        try:
++            gate = (verify_fn or verify_fresh_stock)(deal)
++        except Exception as e:  # noqa: BLE001 - gate fail ante post vadhu
++            gate = [f"fresh stock verify avvaledu: gate error ({e})"]
++        if gate:
++            return {"id": deal_key(deal), "status": "rejected",
++                    "problems": [gate] if isinstance(gate, str) else list(gate)}
+     key = deal_key(deal)
+     safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in key)
+     build = os.path.join(ROOT, "build", "video")
+@@ -120,15 +279,18 @@ def process_deal(deal, state, state_path, dry_run=False, video_fn=make_video,
+     v = video_state(state)
+     record = v["posted"].setdefault(key, {})
+     errors = []
+-    if "instagram" not in record:
++    posted_now = False
++    if ig_fn is not None and "instagram" not in record:
+         try:
+             record["instagram"] = ig_fn(video, caption(deal))
++            posted_now = True
+         except Exception as e:  # noqa: BLE001
+             errors.append(f"Instagram: {e}")
+         save_state(state_path, state)
+-    if "youtube" not in record:
++    if yt_fn is not None and "youtube" not in record:
+         try:
+             record["youtube"] = yt_fn(video, yt_title(deal), caption(deal))
++            posted_now = True
+         except Exception as e:  # noqa: BLE001
+             errors.append(f"YouTube: {e}")
+         save_state(state_path, state)
+@@ -137,27 +299,45 @@ def process_deal(deal, state, state_path, dry_run=False, video_fn=make_video,
+                 "posted": dict(record)}
+     if key not in v["used"]:
+         v["used"].append(key)
+-    v["daily"]["count"] += 1
++    if posted_now:  # paatha record complete ayithe roju cap malli tinadhu
++        v["daily"]["count"] += 1
+     save_state(state_path, state)
+     return {"id": key, "status": "posted", "posted": dict(record)}
+ 
+ 
+-def real_posters():
+-    missing = [k for k in ("IG_USER_ID", "IG_ACCESS_TOKEN", "YT_CLIENT_ID",
+-                           "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN")
++def real_posters(platform=None):
++    """Select ayina platform secrets matrame kavali. Default youtube:
++    IG secrets lekunda ne deals Short post avuthundi (ig_fn None).
++    Return: (ig_fn|None, yt_fn|None, missing_secrets)."""
++    selected = parse_platform(platform)
++    missing = [k for name in selected for k in PLATFORM_SECRETS[name]
+                if not os.environ.get(k)]
+     if missing:
+         return None, None, missing
+-    try:
+-        from .post_instagram import post_reel
+-        from .post_youtube import post_short
+-    except ImportError:
+-        from post_instagram import post_reel
+-        from post_youtube import post_short
+-    return post_reel, post_short, []
++    ig_fn = yt_fn = None
++    if "instagram" in selected:
++        try:
++            from .post_instagram import post_reel
++        except ImportError:
++            from post_instagram import post_reel
++        ig_fn = post_reel
++    if "youtube" in selected:
++        try:
++            from .post_youtube import post_short
++        except ImportError:
++            from post_youtube import post_short
++        yt_fn = post_short
++    return ig_fn, yt_fn, []
+ 
+ 
+-def run(dry_run=False, limit=1, state_file=None, deals=None):
++def run(dry_run=False, limit=1, state_file=None, deals=None, platform=None,
++        verify_fn=None):
++    try:
++        selected = parse_platform(platform)  # None ante PLATFORM env/default
++    except ValueError as e:
++        print(f"ERROR: {e} - emi post cheyyaledhu.", file=sys.stderr)
++        return 2
++    print("Deals video platform:", ", ".join(selected))
+     state_path = state_file or os.path.join(ROOT, "state.json")
+     if not os.path.isabs(state_path):
+         state_path = os.path.join(ROOT, state_path)
+@@ -172,7 +352,7 @@ def run(dry_run=False, limit=1, state_file=None, deals=None):
+     limit = max(1, min(int(limit), MAX_PER_DAY))
+     ig_fn = yt_fn = None
+     if not dry_run:
+-        ig_fn, yt_fn, missing = real_posters()
++        ig_fn, yt_fn, missing = real_posters(selected)
+         if missing:
+             print("ERROR: secrets levu:", ", ".join(missing),
+                   "- emi post cheyyaledhu.", file=sys.stderr)
+@@ -186,7 +366,7 @@ def run(dry_run=False, limit=1, state_file=None, deals=None):
+     for i, deal in enumerate(queue[:limit]):
+         print(f"\n=== Product {i+1}: {deal.get('title')} Rs.{deal.get('price')} ===")
+         r = process_deal(deal, state, state_path, dry_run=dry_run,
+-                         ig_fn=ig_fn, yt_fn=yt_fn)
++                         ig_fn=ig_fn, yt_fn=yt_fn, verify_fn=verify_fn)
+         results.append(r)
+         print(f"[{r['id']}] status: {r['status']}",
+               "; ".join(r.get("problems", []) + r.get("errors", [])))
+@@ -204,8 +384,12 @@ def main(argv=None):
+     ap.add_argument("--dry-run", action="store_true")
+     ap.add_argument("--limit", type=int, default=1)
+     ap.add_argument("--state-file", default=None)
++    ap.add_argument("--platform", default=None,
++                    choices=("youtube", "instagram", "both"),
++                    help="default: PLATFORM env, lekapothe youtube")
+     a = ap.parse_args(argv)
+-    return run(dry_run=a.dry_run, limit=a.limit, state_file=a.state_file)
++    return run(dry_run=a.dry_run, limit=a.limit, state_file=a.state_file,
++               platform=a.platform)
+ 
+ 
+ if __name__ == "__main__":
