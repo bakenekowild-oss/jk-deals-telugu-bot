@@ -30,6 +30,7 @@ on:
     - cron: "32 9 * * *"
     - cron: "32 12 * * *"
     - cron: "32 15 * * *"
+    - cron: "57 3,6,9,12,15 * * *"
   workflow_dispatch:
 
 permissions:
