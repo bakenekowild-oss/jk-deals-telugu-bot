@@ -1,6 +1,7 @@
 {
   "paused": false,
-  "queue": [
+  "queue": [{"title": "boAt Bassheads 104 Wired Earphones", "price": 299, "mrp": 999, "url": "https://fktr.in/W65Cit4", "image_url": "https://rukminim2.flixcart.com/image/1280/1280/xif0q/headphone/9/a/s/-original-imah8kfz9ghkzz7d.jpeg?q=90", "note": "Flipkart deal - boAt Bassheads 104 wired earphones at Rs.299 (MRP Rs.999), 70% off. Price verified live on Flipkart.", "source": "manual", "merchant": "Flipkart", "expires_at": "2026-12-24T23:59:00+05:30", "category": "Electronics", "destination_url": "https://www.flipkart.com/boat-bassheads-104-wired-earphones/p/itm5c227a7bf4884?pid=ACCGF76YH6ZHUGB2", "percent_off": 70, "discount_text": "70% OFF", "offer_only": false, "fetched_at": "2026-12-22T22:20:00+05:30", "id": 19, "created_at": "2026-12-22T22:20:00+05:30", "scheduled_for": "2026-12-22T22:00:00+05:30"},
+    
     {
       "title": "Get Up to Rs.5000 for Your Old Furniture + An Extra Rs.7500 Discount with Banks!",
       "price": null,
@@ -100,7 +101,7 @@
     "https://clnk.in/Fbmn",
     "https://clnk.in/FblS"
   ],
-  "next_id": 19,
+  "next_id": 20,
   "posted_deals": [
     {
       "title": "Get 20% Off on Matcha but Disco Beauty Essentials from Plum!",
