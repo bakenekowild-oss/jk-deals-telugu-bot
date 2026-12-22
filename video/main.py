@@ -363,15 +363,26 @@ def run(dry_run=False, limit=1, state_file=None, deals=None, platform=None,
             return 0
     delay = int(os.environ.get("POST_DELAY_SECONDS", "120"))
     results = []
-    for i, deal in enumerate(queue[:limit]):
+    posted_count = 0
+    for i, deal in enumerate(queue):
+        if posted_count >= limit:
+            break
         print(f"\n=== Product {i+1}: {deal.get('title')} Rs.{deal.get('price')} ===")
         r = process_deal(deal, state, state_path, dry_run=dry_run,
                          ig_fn=ig_fn, yt_fn=yt_fn, verify_fn=verify_fn)
         results.append(r)
         print(f"[{r['id']}] status: {r['status']}",
               "; ".join(r.get("problems", []) + r.get("errors", [])))
-        if not dry_run and i + 1 < min(limit, len(queue)) and delay > 0:
-            time.sleep(delay)
+        if r["status"] in ("posted", "dry-run"):
+            posted_count += 1
+            if not dry_run and posted_count < limit and delay > 0:
+                time.sleep(delay)
+        elif r["status"] == "rejected" and not dry_run:
+            # No-price / out-of-stock deal malli malli block cheyyakudadhu:
+            # used ga mark chesi next exact-price deal ki vellali.
+            if r["id"] not in v["used"]:
+                v["used"].append(r["id"])
+                save_state(state_path, state)
     bad = [r for r in results if r["status"] in ("rejected", "partial")]
     print(f"\nSummary: {len(results)} product(s), "
           f"{sum(r['status']=='posted' for r in results)} posted, "
