@@ -59,7 +59,7 @@ def parse_platform(value=None):
         parts = [p.strip().lower() for p in str(value).split(",")]
     parts = [p for p in parts if p]
     if not parts:
-        return ("youtube",)
+        return ("instagram", "youtube")  # Reel + Short rendu
     selected = []
     for part in parts:
         if part == "both":
@@ -111,7 +111,7 @@ def validate_deal(deal, real_mode=True):
     price, mrp = deal.get("price"), deal.get("mrp")
     if not isinstance(price, (int, float)) or price <= 0:
         problems.append("exact price ledhu")
-    if mrp is not None and (not isinstance(mrp, (int, float)) or mrp <= price):
+    if mrp is not None and isinstance(price,(int,float)) and (not isinstance(mrp, (int, float)) or mrp <= price):
         problems.append("MRP price kante ekkuva kaadhu (fake discount vadhu)")
     url = str(deal.get("url") or deal.get("profit_link") or "")
     if not url.startswith("https://"):
@@ -119,8 +119,10 @@ def validate_deal(deal, real_mode=True):
     if not (str(deal.get("image_url") or "").strip()
             or str(deal.get("destination_url") or "").strip()):
         problems.append("product image ledhu (image_url/destination_url levu)")
-    if deal.get("in_stock") is False:
-        problems.append("out of stock")
+    if deal.get("offer_only"):
+        problems.append("offer-only deal (exact price ledhu)")
+    if deal.get("in_stock") is not True:
+        problems.append("stock verify avvaledu / in-stock kaadhu")
     if real_mode:
         if any(m in url.lower() for m in PLACEHOLDER) or \
                 str(deal.get("id", "")).lower().startswith("sample"):
@@ -310,10 +312,17 @@ def real_posters(platform=None):
     IG secrets lekunda ne deals Short post avuthundi (ig_fn None).
     Return: (ig_fn|None, yt_fn|None, missing_secrets)."""
     selected = parse_platform(platform)
-    missing = [k for name in selected for k in PLATFORM_SECRETS[name]
-               if not os.environ.get(k)]
-    if missing:
+    # Oka platform secrets lekapothe inkoti aagakudadhu: unna dhaniki post,
+    # leni dhi partial ga record ayyi tarvatha retry avuthundi.
+    available = tuple(name for name in selected
+                      if all(os.environ.get(k) for k in PLATFORM_SECRETS[name]))
+    missing = [k for name in selected if name not in available
+               for k in PLATFORM_SECRETS[name] if not os.environ.get(k)]
+    if not available:
         return None, None, missing
+    if missing:
+        print("WARNING: secrets levu, ee platform skip:", ", ".join(missing))
+    selected = available
     ig_fn = yt_fn = None
     if "instagram" in selected:
         try:
@@ -327,7 +336,7 @@ def real_posters(platform=None):
         except ImportError:
             from post_youtube import post_short
         yt_fn = post_short
-    return ig_fn, yt_fn, []
+    return ig_fn, yt_fn, missing
 
 
 def run(dry_run=False, limit=1, state_file=None, deals=None, platform=None,
@@ -353,7 +362,7 @@ def run(dry_run=False, limit=1, state_file=None, deals=None, platform=None,
     ig_fn = yt_fn = None
     if not dry_run:
         ig_fn, yt_fn, missing = real_posters(selected)
-        if missing:
+        if ig_fn is None and yt_fn is None:
             print("ERROR: secrets levu:", ", ".join(missing),
                   "- emi post cheyyaledhu.", file=sys.stderr)
             return 2
@@ -363,26 +372,15 @@ def run(dry_run=False, limit=1, state_file=None, deals=None, platform=None,
             return 0
     delay = int(os.environ.get("POST_DELAY_SECONDS", "120"))
     results = []
-    posted_count = 0
-    for i, deal in enumerate(queue):
-        if posted_count >= limit:
-            break
+    for i, deal in enumerate(queue[:limit]):
         print(f"\n=== Product {i+1}: {deal.get('title')} Rs.{deal.get('price')} ===")
         r = process_deal(deal, state, state_path, dry_run=dry_run,
                          ig_fn=ig_fn, yt_fn=yt_fn, verify_fn=verify_fn)
         results.append(r)
         print(f"[{r['id']}] status: {r['status']}",
               "; ".join(r.get("problems", []) + r.get("errors", [])))
-        if r["status"] in ("posted", "dry-run"):
-            posted_count += 1
-            if not dry_run and posted_count < limit and delay > 0:
-                time.sleep(delay)
-        elif r["status"] == "rejected" and not dry_run:
-            # No-price / out-of-stock deal malli malli block cheyyakudadhu:
-            # used ga mark chesi next exact-price deal ki vellali.
-            if r["id"] not in v["used"]:
-                v["used"].append(r["id"])
-                save_state(state_path, state)
+        if not dry_run and i + 1 < min(limit, len(queue)) and delay > 0:
+            time.sleep(delay)
     bad = [r for r in results if r["status"] in ("rejected", "partial")]
     print(f"\nSummary: {len(results)} product(s), "
           f"{sum(r['status']=='posted' for r in results)} posted, "

@@ -22,7 +22,10 @@ FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
 ]
-VOICE = os.environ.get("TTS_VOICE", "te-IN-ShrutiNeural")
+VOICE = os.environ.get("TTS_VOICE", "te-IN-MohanNeural")
+TTS_RATE = os.environ.get("TTS_RATE", "+18%")
+VIDEO_SECONDS = 10.0
+TRANSITIONS = ["fade", "slideleft", "circleopen", "wipeleft", "fade"]
 TELEGRAM = "@JKDealsTelugu"
 UA = "Mozilla/5.0 (compatible; JKDealsTeluguBot/1.0; +https://t.me/JKDealsTelugu)"
 
@@ -55,21 +58,15 @@ def seller(deal):
 
 
 def script_text(deal):
-    """Trendy Telugu script - exact deal data matrame, invented claims levu."""
+    """10-second fast script. Exact data matrame, last lo bio CTA."""
     d = discount(deal)
-    parts = ["Aagandi! Ee deal miss ayithe regret avutharu!",
-             f"{deal['title']}."]
-    if seller(deal):
-        parts.append(f"{seller(deal)} lo undhi.")
+    title = " ".join(str(deal["title"]).split())[:70]
     if deal.get("mrp") and d:
-        parts.append(f"MRP {money(deal['mrp'])} rupees, kani ivvala "
-                     f"{money(deal['price'])} rupees ke! {d} percent OFF!")
+        price = (f"MRP {money(deal['mrp'])} rupees, ivvala "
+                 f"{money(deal['price'])} rupees ke! {d} percent OFF!")
     else:
-        parts.append(f"Ivvala price {money(deal['price'])} rupees!")
-    parts += ["Price mariyu stock change avuthayi, buy chese mundu check cheyandi.",
-              "Buy link Telegram lo undhi. JK Deals Telugu join avandi!",
-              "Roju best deals akkade!"]
-    return " ".join(parts)
+        price = f"Ivvala {money(deal['price'])} rupees ke!"
+    return f"{title}. {price} Buy link Telegram lo undhi, bio lo link undhi!"
 
 
 def caption(deal):
@@ -98,18 +95,12 @@ def yt_title(deal):
 
 async def _tts(text, out):
     import edge_tts
-    await edge_tts.Communicate(text, VOICE, rate="+8%").save(out)
+    await edge_tts.Communicate(text, VOICE, rate=TTS_RATE).save(out)
 
 
 def make_voice(deal, out_mp3):
-    try:
-        asyncio.run(_tts(script_text(deal), out_mp3))
-    except Exception as e:  # noqa: BLE001
-        print(f"WARNING: edge-tts fail ({type(e).__name__}); silent fallback.")
-        subprocess.run(
-            ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
-             "-t", "27", "-q:a", "9", out_mp3],
-            check=True, capture_output=True)
+    # Voice fail ayithe video post cheyyamu (silent video vadhu).
+    asyncio.run(_tts(script_text(deal), out_mp3))
     return out_mp3
 
 
@@ -361,84 +352,88 @@ def _textfile(workdir, name, text, width):
 
 
 def make_video(deal, out_mp4, workdir="build"):
+    """v3 style: 10 sec exact, anni product pictures, effects/transitions,
+    blurred background, fast zoom, last lo red bio CTA."""
     os.makedirs(workdir, exist_ok=True)
     font = find_font()
-    images = collect_product_images(deal, workdir, limit=5)
-    scene_imgs = scene_images(images, 5)
+    images = collect_product_images(deal, workdir, limit=6)
+    n = max(3, min(6, len(images)))  # unna pictures anni display avuthayi
+    scene_imgs = scene_images(images, n)
     voice = make_voice(deal, os.path.join(workdir, "voice.mp3"))
-    dur = max(20.0, min(32.0, duration(voice) + 0.6))
+    vdur = duration(voice)
+    tempo = max(1.0, min(1.4, vdur / 9.7)) if vdur > 9.7 else 1.0
+    dur = VIDEO_SECONDS
     d = discount(deal)
-    fps = 30
-    xfade_d = 0.4
-    seg = (dur + xfade_d * 4) / 5
+    fps, xfade_d = 30, 0.35
+    seg = (dur + xfade_d * (n - 1)) / n
     frames = int(seg * fps)
-    # Clean advertisement look (Amazon/Flipkart product ad la):
-    # white background, product photo peddaga clear ga, dark text,
-    # simple price. Neon colours / stickers / animated dummy design ledhu.
     price_scene = (f"MRP Rs.{money(deal['mrp'])}  |  {d}% OFF"
                    if deal.get("mrp") and d else "Ivvala price")
-    title_scene = deal["title"] + (f"\n{seller(deal)}" if seller(deal) else "")
-    scenes = [
-        ("Ee deal chudandi!", 64, 150, 24),
-        (title_scene, 54, 130, 24),
-        (price_scene, 58, 170, 24),
-        ("Price/stock change avuthayi\nBuy mundu check cheyandi", 52, 150, 26),
-        ("Buy link Telegram lo\nJK Deals Telugu", 60, 150, 24),
+    all_scenes = [
+        ("Ee deal chudandi!", 64),
+        (deal["title"] + (f"\n{seller(deal)}" if seller(deal) else ""), 52),
+        (price_scene, 58),
+        ("Price/stock change avuthayi\nBuy mundu check cheyandi", 50),
+        (deal["title"], 52),
+        ("Telegram link BIO lo undi!", 62),
     ]
+    scenes = all_scenes[:n - 1] + [all_scenes[-1]]  # last scene eppudu bio CTA
     filters = []
-    for i, (text, size, y, wrap) in enumerate(scenes):
-        tf = _textfile(workdir, f"scene{i}.txt", text, wrap)
-        # Product photo frame motham dominate cheyyali: white card pai
-        # pedda photo, slow gentle zoom matrame.
+    for i, (text, size) in enumerate(scenes):
+        tf = _textfile(workdir, f"scene{i}.txt", text, 24)
+        last = i == n - 1
         chain = (
-            f"[{i}:v]scale=1040:1180:force_original_aspect_ratio=decrease,"
-            f"pad=1080:1220:(ow-iw)/2:(oh-ih)/2:color=white,format=rgba,"
-            f"split=2[fg{i}][bg{i}];"
-            f"[bg{i}]drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill[bgw{i}];"
-            f"[bgw{i}][fg{i}]overlay=0:0,"
-            f"zoompan=z='min(1+0.00045*on,1.07)':x='iw/2-(iw/zoom/2)':"
-            f"y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1220:fps={fps},"
-            f"pad=1080:1920:0:400:color=0xf7f7f7,"
+            f"[{i}:v]split=2[fg{i}][bg{i}];"
+            f"[bg{i}]scale=1080:1920:force_original_aspect_ratio=increase,"
+            f"crop=1080:1920,boxblur=28:2,eq=brightness=-0.08[blur{i}];"
+            f"[fg{i}]scale=1000:1120:force_original_aspect_ratio=decrease[fgc{i}];"
+            f"[blur{i}][fgc{i}]overlay=(W-w)/2:430,"
+            f"zoompan=z='min(1+0.0012*on,1.18)':x='iw/2-(iw/zoom/2)':"
+            f"y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps={fps},"
             f"drawbox=x=0:y=0:w=iw:h=110:color=0x131921:t=fill,"
             f"drawtext=expansion=none:fontfile={font}:"
             f"text='JK Deals Telugu':fontsize=44:fontcolor=white:"
             f"x=(w-text_w)/2:y=32")
-        # Headline dark text, box ledhu
-        chain += (f",drawtext=expansion=none:fontfile={font}:textfile={tf}:"
-                  f"fontsize={size}:fontcolor=0x111111:line_spacing=12:"
-                  f"text_align=center:"
-                  f"x=(w-text_w)/2:y={y}")
-        # Simple price line kindha: red price + green OFF (exact data)
-        price_txt = f"Rs.{money(deal['price'])}"
-        if d:
-            price_txt += f"   {d}% OFF"
+        if last:
+            chain += (f",drawbox=x=40:y=150:y2=0:w=1000:h=170:color=0xC00000:t=fill"
+                      .replace(":y2=0", ""))
+            chain += (f",drawtext=expansion=none:fontfile={font}:textfile={tf}:"
+                      f"fontsize={size}:fontcolor=white:line_spacing=10:"
+                      f"text_align=center:x=(w-text_w)/2:y=195")
+        else:
+            chain += (f",drawtext=expansion=none:fontfile={font}:textfile={tf}:"
+                      f"fontsize={size}:fontcolor=white:borderw=3:"
+                      f"bordercolor=black:line_spacing=12:text_align=center:"
+                      f"x=(w-text_w)/2:y=150")
+        price_txt = f"Rs.{money(deal['price'])}" + (f"   {d}% OFF" if d else "")
         chain += (f",drawtext=expansion=none:fontfile={font}:"
-                  f"text='{price_txt}':fontsize=76:fontcolor=0xB12704:"
-                  f"x=(w-text_w)/2:y=1640")
+                  f"text='{price_txt}':fontsize=84:fontcolor=0xFFE600:"
+                  f"borderw=4:bordercolor=black:x=(w-text_w)/2:y=1620")
         chain += (f",trim=duration={seg:.3f},setpts=PTS-STARTPTS,"
                   f"fps={fps},format=yuv420p[s{i}]")
         filters.append(chain)
-    transitions = ["fade", "fade", "fade", "fade"]
     cur = "s0"
-    for i in range(1, 5):
+    for i in range(1, n):
         offset = i * seg - xfade_d * i
-        nxt = f"x{i}"
         filters.append(
-            f"[{cur}][s{i}]xfade=transition={transitions[i-1]}:"
-            f"duration={xfade_d}:offset={offset:.3f}[{nxt}]")
-        cur = nxt
+            f"[{cur}][s{i}]xfade=transition={TRANSITIONS[(i-1) % len(TRANSITIONS)]}:"
+            f"duration={xfade_d}:offset={offset:.3f}[x{i}]")
+        cur = f"x{i}"
     bar = _textfile(workdir, "bar.txt", f"Telegram: {TELEGRAM}   |   #ad", 40)
     filters.append(
         f"[{cur}]drawbox=x=0:y=ih-150:w=iw:h=150:color=0x131921:t=fill,"
         f"drawtext=expansion=none:fontfile={font}:textfile={bar}:fontsize=46:"
         f"fontcolor=white:x=(w-text_w)/2:y=h-100[vout]")
+    filters.append(
+        f"[{n}:a]atempo={tempo:.3f},apad,atrim=0:{dur:.2f},"
+        f"loudnorm=I=-16:TP=-1.5:LRA=11[aout]")
     cmd = ["ffmpeg", "-y"]
     for img in scene_imgs:
         cmd += ["-loop", "1", "-t", f"{seg:.3f}", "-i", img]
     cmd += ["-i", voice, "-filter_complex", ";".join(filters),
-            "-map", "[vout]", "-map", "5:a", "-t", f"{dur:.2f}", "-r", str(fps),
-            "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
-            "-shortest", out_mp4]
+            "-map", "[vout]", "-map", "[aout]", "-t", f"{dur:.2f}",
+            "-r", str(fps), "-c:v", "libx264", "-preset", "medium",
+            "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            "-b:a", "160k", out_mp4]
     subprocess.run(cmd, check=True, capture_output=True, text=True)
     return out_mp4
