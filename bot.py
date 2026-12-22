@@ -286,6 +286,9 @@ def validate_deal(title, price, mrp, url, image_url="", allow_no_price=False):
         "mrp": mrp_val,
         "url": url,
         "image_url": image_url,
+        # Owner add chesina exact deal = owner verify chesadu.
+        "in_stock": price is not None,
+        "offer_only": price is None,
     }
 
 
@@ -308,8 +311,8 @@ def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
     This is also the fallback when Groq AI is absent or fails — the post
     never depends on an AI call succeeding.
     """
-    if deal.get("message_text"):
-        return deal["message_text"]
+    # message_text raw ga eppudu post cheyyamu: plain-link post bug
+    # (22 Dec) malli rakudadhu. Prathi sari full template format.
     pct = discount_percent(deal.get("price"), deal.get("mrp")) \
         or int(deal.get("percent_off") or 0)
     lines = [
@@ -2054,9 +2057,36 @@ class TelegramAPI:
 # --------------------------------------------------------------------------
 # Posting
 # --------------------------------------------------------------------------
+def validate_exact_deal(deal):
+    """Exact-price only gate, anni surfaces ki (Telegram/Reel/Short)."""
+    problems = []
+    if not str(deal.get("title") or "").strip():
+        problems.append("title ledhu")
+    price = deal.get("price")
+    if not isinstance(price, (int, float)) or isinstance(price, bool) or price <= 0:
+        problems.append("exact price ledhu")
+    if deal.get("offer_only"):
+        problems.append("offer-only deal (exact price ledhu)")
+    if deal.get("in_stock") is not True:
+        problems.append("stock verify avvaledu / in-stock kaadhu")
+    if not str(deal.get("url") or "").startswith("https://"):
+        problems.append("affiliate buy link ledhu")
+    return problems
+
+
 def post_deal(api, config, deal):
-    text = format_deal(deal, config.disclosure)
-    if deal.get("image_url"):
+    problems = validate_exact_deal(deal)
+    if problems:
+        raise ValueError("Telegram post aapesanu: " + "; ".join(problems))
+    # Groq ayina template ayina validated full format matrame;
+    # plain link / message_text raw post avvadhu.
+    text = format_deal_message(config, deal)
+    for must in (deal["title"], _money(deal["price"]), deal["url"], "#ad"):
+        if html.escape(str(must)) not in text and str(must) not in text:
+            text = format_deal({k: v for k, v in deal.items()
+                                if k != "message_text"}, config.disclosure)
+            break
+    if deal.get("image_url") and len(text) <= 1024:
         api.send_photo(config.channel_id, deal["image_url"], text, buy_keyboard(deal))
     else:
         api.send_message(config.channel_id, text, buy_keyboard(deal))
@@ -2075,8 +2105,10 @@ def post_due_deals(api, config, store, now=None):
         store.save()
     posted = []
     for deal in select_due(store.state, now):
-        if not deal.get("price"):
-            log.warning("Exact price ledhu, Telegram post skip: %s", deal.get("title"))
+        problems = validate_exact_deal(deal)
+        if problems:
+            log.warning("Exact deal kaadhu, Telegram post skip (%s): %s",
+                        "; ".join(problems), deal.get("title"))
             remove_deal(store.state, deal["id"]); store.save(); continue
         try:
             post_deal(api, config, deal)
