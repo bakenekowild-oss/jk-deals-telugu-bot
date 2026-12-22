@@ -6,8 +6,8 @@ name: Scheduled deal posts
 # For auto-approve + commands, run `python3 bot.py poll` on a 24/7 host
 # or in Termux (see README). Use ONE mode for the queue, not both.
 #
-# Cron times are UTC. 09:00/12:00/15:00/18:00/21:00 IST =
-# 03:30/06:30/09:30/12:30/15:30 UTC. GitHub may start runs a few
+# Cron times are UTC. 00:00/03:00/06:00/09:00/12:00/15:00/18:00/21:00 IST =
+# 18:30/21:30/00:30/03:32/06:32/09:32/12:32/15:32 UTC. GitHub may start runs a few
 # minutes late; post-due posts anything whose time has passed.
 # State: queue lives in state.json in this repo. Add deals with
 # `python3 bot.py add-deal ...` locally and commit state.json, or edit
@@ -30,7 +30,10 @@ on:
     - cron: "32 9 * * *"
     - cron: "32 12 * * *"
     - cron: "32 15 * * *"
-    - cron: "57 3,6,9,12,15 * * *"
+    - cron: "30 18 * * *" # 00:00 IST
+    - cron: "30 21 * * *" # 03:00 IST
+    - cron: "30 0 * * *" # 06:00 IST
+    - cron: "57 0,3,6,9,12,15,18,21 * * *"
   workflow_dispatch:
 
 permissions:
@@ -63,7 +66,7 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           MAX_PRICE_INR: "499"
           FETCH_MAX_QUEUE: "5"
-          POST_TIMES_IST: "09:00,12:00,15:00,18:00,21:00"
+          POST_TIMES_IST: "00:00,03:00,06:00,09:00,12:00,15:00,18:00,21:00"
         run: |
           if [ -n "$CUELINKS_API_KEY" ] || [ -n "$FLIPKART_AFFILIATE_TOKEN" ] || [ -n "$DEAL_FEED_URLS" ]; then
             python3 bot.py fetch-deals
@@ -76,7 +79,7 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
-          POST_TIMES_IST: "09:00,12:00,15:00,18:00,21:00"
+          POST_TIMES_IST: "00:00,03:00,06:00,09:00,12:00,15:00,18:00,21:00"
         run: python3 bot.py post-due
       # Prathi posted product ki separate deals Short, YouTube matrame
       # (PLATFORM=youtube). Instagram normal 3D Reels kosam separate -
