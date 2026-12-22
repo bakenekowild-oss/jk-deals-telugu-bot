@@ -867,7 +867,7 @@ def parse_flipkart_products(payload, affiliate_id):
                 and not get_query_param(str(url), "affid"):
             url = append_query_param(str(url), "affid", affiliate_id)
         in_stock_raw = _first_present(info, ("inStock", "in_stock", "available"))
-        in_stock = in_stock_raw not in (False, "false", "False", 0, "0", "no")
+        in_stock = in_stock_raw in (True, "true", "True", 1, "1", "yes", "in_stock", "available")
         candidates.append(_clean_candidate(
             title=_first_present(info, ("title", "productTitle", "name")),
             price=_first_present(info, (
@@ -949,7 +949,7 @@ def _candidate_from_mapping(item, source):
         merchant=merchant,
         expires_at=_first_present(item, _FEED_EXPIRY_KEYS),
         in_stock=_first_present(item, ("in_stock", "inStock", "available"))
-        not in (False, "false", "False", 0, "0", "no"),
+        in (True, "true", "True", 1, "1", "yes", "in_stock", "available"),
     )
 
 
@@ -1227,7 +1227,8 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
             report["expired"] += 1
             report["filtered"] += 1
             continue
-        if cand.get("in_stock") is False:
+        if cand.get("in_stock") is not True:
+            # Exact rule: stock verify avvakapothe post cheyyamu.
             report["out_of_stock"] += 1
             report["filtered"] += 1
             continue
@@ -1244,11 +1245,10 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
             report["filtered"] += 1
             continue
         if offer_only:
-            if not (_candidate_discount(cand) or cand.get("discount_text")):
-                report["no_price"] += 1
-                report["filtered"] += 1
-                continue
-            tier = 3
+            # Exact rule: exact price leni deal Telegram lo kuda post cheyyamu.
+            report["no_price"] += 1
+            report["filtered"] += 1
+            continue
         elif price <= max_price_inr:
             tier = 1
         elif price <= FALLBACK_MAX_PRICE_INR:
@@ -1646,10 +1646,7 @@ def parse_cuelinks_offers(payload, stats=None):
             note = f"{merchant} deal" + (f" — {note}" if note else "")
         in_stock_raw = _first_present(
             offer, ("in_stock", "inStock", "available", "stock_status"))
-        in_stock = in_stock_raw not in (
-            False, "false", "False", 0, "0", "no",
-            "out_of_stock", "out of stock", "sold_out", "unavailable",
-        )
+        in_stock = in_stock_raw in (True, "true", "True", 1, "1", "yes", "in_stock", "available")
         image = _first_present(offer, (
             "image_url", "image", "thumbnail", "imageUrl", "banner_url",
             "creative_url", "logo_url"))
@@ -2078,6 +2075,9 @@ def post_due_deals(api, config, store, now=None):
         store.save()
     posted = []
     for deal in select_due(store.state, now):
+        if not deal.get("price"):
+            log.warning("Exact price ledhu, Telegram post skip: %s", deal.get("title"))
+            remove_deal(store.state, deal["id"]); store.save(); continue
         try:
             post_deal(api, config, deal)
         except TelegramError as exc:
