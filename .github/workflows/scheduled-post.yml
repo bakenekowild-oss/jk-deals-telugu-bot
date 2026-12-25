@@ -65,7 +65,7 @@ jobs:
           CUELINKS_KEYWORDS: ${{ vars.CUELINKS_KEYWORDS }}
           CUELINKS_CHANNEL_ID: ${{ vars.CUELINKS_CHANNEL_ID }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          MAX_PRICE_INR: "499"
+          MAX_PRICE_INR: "0"  # no cap: best deals at any price
           FETCH_MAX_QUEUE: "5"
           POST_TIMES_IST: "00:00,03:00,06:00,09:00,12:00,15:00,18:00,21:00"
         run: |
