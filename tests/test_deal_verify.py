@@ -119,3 +119,8 @@ class ProcessCandidatesVerifyTests(unittest.TestCase):
         self.assertIs(bot._stock_state(False), False)
         self.assertIsNone(bot._stock_state(None))
         self.assertIsNone(bot._stock_state("unknown"))
+
+def test_usd_collection_rejected():
+    html='<meta property="og:type" content="product.group"><meta property="og:image" content="x.jpg"><script type="application/ld+json">{"@type":"ItemList","itemListElement":[{"@type":"Product","image":"x.jpg","offers":{"price":"79","priceCurrency":"USD","availability":"https://schema.org/InStock"}}]}</script>'
+    page=parse_destination(html)
+    assert page["currency"]=="USD" and page["is_collection"]
