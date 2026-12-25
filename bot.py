@@ -55,7 +55,8 @@ DEFAULT_DISCLOSURE = (
     "commission ravochu, meeku extra cost undadu."
 )
 DEFAULT_FLIPKART_KEYWORDS = (
-    "usb fan,kitchen gadget,mobile holder,charging cable,storage organizer"
+    "washing machine,refrigerator,television,air conditioner,mobile phone,"
+    "laptop,headphones,kitchen appliance,home appliance,fashion shoes"
 )
 FLIPKART_SEARCH_URL = "https://affiliate-api.flipkart.net/affiliate/1.0/search.json"
 CUELINKS_BASE_URL = "https://developers.cuelinks.com/pub_api/v3"
@@ -66,7 +67,9 @@ BUY_LINK_PLACEHOLDER = "{BUY_LINK}"
 # music, home, fashion, mobile accessories, everything genuine).
 DEAL_CATEGORIES = (
     "instruments", "gadgets", "tools", "music", "home", "fashion",
-    "mobile accessories", "electronics", "kitchen", "beauty",
+    "mobile accessories", "electronics", "appliances", "washing machine",
+    "refrigerator", "television", "air conditioner", "kitchen", "beauty",
+    "furniture", "sports", "baby", "grocery", "automotive",
 )
 
 
@@ -101,7 +104,7 @@ class Config:
     flipkart_keywords: list = field(default_factory=list)
     deal_feed_urls: list = field(default_factory=list)
     deal_feed_auth_header: str = ""
-    max_price_inr: float = 499.0
+    max_price_inr: float = 0.0  # 0 = no price cap; best deals at any price
     fetch_max_queue: int = 5
     fetch_interval_hours: float = 6.0
     telegram_channel_link: str = ""
@@ -122,11 +125,11 @@ class Config:
         except ValueError:
             raise ValueError("OWNER_ID must be a number (your Telegram user id).")
         try:
-            max_price = float(env.get("MAX_PRICE_INR") or 499)
+            max_price = float(env.get("MAX_PRICE_INR") or 0)
         except ValueError:
-            raise ValueError("MAX_PRICE_INR must be a number, example: 499")
-        if max_price <= 0:
-            raise ValueError("MAX_PRICE_INR must be greater than 0.")
+            raise ValueError("MAX_PRICE_INR must be a number; 0 means no cap")
+        if max_price < 0:
+            raise ValueError("MAX_PRICE_INR cannot be negative; 0 means no cap.")
         try:
             fetch_max_queue = int(env.get("FETCH_MAX_QUEUE") or 5)
             fetch_interval = float(env.get("FETCH_INTERVAL_HOURS") or 6)
@@ -826,7 +829,8 @@ def append_query_param(url, key, value):
 def _clean_candidate(title, price, mrp, url, image_url="", note="",
                      source="", merchant="", expires_at=None, in_stock=True,
                      category="", require_discount=False, percent_off=0,
-                     discount_text="", offer_only=False):
+                     discount_text="", offer_only=False, rating=None,
+                     review_count=0, popularity=0):
     price_val = parse_money_value(price)
     mrp_val = parse_money_value(mrp)
     if mrp_val is not None and price_val is not None and mrp_val <= price_val:
@@ -851,6 +855,9 @@ def _clean_candidate(title, price, mrp, url, image_url="", note="",
         "percent_off": int(percent_off or 0),
         "discount_text": " ".join(str(discount_text or "").split())[:120],
         "offer_only": bool(offer_only),
+        "rating": parse_money_value(rating),
+        "review_count": int(parse_money_value(review_count) or 0),
+        "popularity": parse_money_value(popularity) or 0,
     }
 
 
@@ -975,6 +982,12 @@ def _candidate_from_mapping(item, source):
         expires_at=_first_present(item, _FEED_EXPIRY_KEYS),
         in_stock=_stock_state(
             _first_present(item, ("in_stock", "inStock", "available"))),
+        category=_first_present(item, ("category", "categories")) or "",
+        rating=_first_present(item, ("rating", "average_rating", "stars")),
+        review_count=_first_present(
+            item, ("review_count", "reviews", "rating_count", "ratings")),
+        popularity=_first_present(
+            item, ("popularity", "sales", "orders", "units_sold")),
     )
 
 
@@ -1126,7 +1139,10 @@ SHOPPING_KEYWORDS = (
     "fashion", "clothing", "apparel", "footwear", "shoes", "sneakers",
     "electronics", "gadget", "gadgets", "mobile", "smartphone", "phone",
     "accessories", "earbuds", "headphones", "speaker", "smartwatch",
-    "home", "kitchen", "appliance", "appliances", "furniture", "decor",
+    "home", "kitchen", "appliance", "appliances", "washing machine",
+    "refrigerator", "fridge", "television", "tv", "air conditioner",
+    "laptop", "computer", "microwave", "oven", "geyser", "fan",
+    "furniture", "decor",
     "tools", "hardware", "music", "instrument", "instruments", "guitar",
     "keyboard", "drum", "beauty", "skincare", "makeup", "personal care",
     "toys", "baby", "sports", "fitness", "gym", "luggage", "bag", "bags",
@@ -1192,22 +1208,36 @@ def purge_queue(state, dry_run=False, post_times=None, now=None):
     return removed
 
 
-def rank_candidates(candidates):
-    """Best first: shopping relevance, discount %, priced, low price."""
-    return sorted(
-        candidates,
-        key=lambda c: (-shopping_score(c),
-                       -_candidate_discount(c),
-                       0 if c.get("price") else 1,
-                       c.get("price") or 0),
+def deal_score(cand):
+    """Rank genuine value at any price.
+
+    Discount % matters most, then absolute ₹ savings (log-scaled so a
+    washing machine does not automatically beat every small deal),
+    rating/review popularity when the feed provides it, and shopping
+    relevance. Price itself is never a cap or a penalty.
+    """
+    import math
+    price = cand.get("price") or 0
+    mrp = cand.get("mrp") or 0
+    savings = max(0.0, mrp - price) if mrp and price else 0.0
+    rating = cand.get("rating") or 0
+    reviews = cand.get("review_count") or 0
+    popularity = cand.get("popularity") or 0
+    return (
+        _candidate_discount(cand) * 2.0
+        + math.log10(savings + 1) * 12.0
+        + min(float(rating), 5.0) * 4.0
+        + math.log10(max(reviews, popularity) + 1) * 3.0
+        + shopping_score(cand)
     )
 
 
-# Under-499 preferred; 0 candidates under cap ayithe matrame ee fallback.
-FALLBACK_MAX_PRICE_INR = 999.0
+def rank_candidates(candidates):
+    """Best first by genuine discount/savings/rating, any price/category."""
+    return sorted(candidates, key=lambda c: -deal_score(c))
 
 
-def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
+def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
                        dry_run=False, limit=5, amazon_tag="", flipkart_id="",
                        verify_fn=None):
     """Filter/dedupe/rank candidates and queue the best into IST slots.
@@ -1218,10 +1248,11 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
     telustundi. Secrets log avvavu. Non-shopping (software/hosting/
     subscription/VPN/course/finance) deals queue avvavu.
 
-    Price tiers: (1) priced <= max_price_inr (499 preferred),
-    (2) priced <= 999 ONLY if tier-1 empty (clear log/warning),
-    (3) offer-only (exact price ledu, discount text matrame) fills
-    remaining slots. Fake price eppudu invent cheyyamu.
+    No price cap by default (max_price_inr=0): washing machines,
+    electronics and every shopping category compete on genuine
+    discount %, ₹ savings and rating/popularity. Exact INR price,
+    stock, image and affiliate verification still required; collection,
+    USD and coupon-only deals never queue.
     Returns a report dict. In dry-run the state is not mutated.
     """
     # Total queue cap: `limit` (FETCH_MAX_QUEUE, default 5) queue motham
@@ -1294,14 +1325,13 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
             report["no_price"] += 1
             report["filtered"] += 1
             continue
-        elif price <= max_price_inr:
-            tier = 1
-        elif price <= FALLBACK_MAX_PRICE_INR:
-            tier = 2
-        else:
+        elif max_price_inr and price > max_price_inr:
+            # Only when an operator explicitly configures a cap.
             report["over_price"] += 1
             report["filtered"] += 1
             continue
+        else:
+            tier = 1
         try:
             deal = validate_deal(cand.get("title"), price, cand.get("mrp"),
                                  cand.get("url"), cand.get("image_url") or "",
@@ -1319,6 +1349,10 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         deal["percent_off"] = int(cand.get("percent_off") or 0)
         deal["discount_text"] = cand.get("discount_text") or ""
         deal["offer_only"] = offer_only
+        deal["rating"] = cand.get("rating")
+        deal["review_count"] = cand.get("review_count") or 0
+        deal["popularity"] = cand.get("popularity") or 0
+        deal["deal_score"] = round(deal_score(cand), 2)
         deal["in_stock"] = True
         deal["fetched_at"] = now.isoformat()
         try:
@@ -1336,18 +1370,6 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         tiers[tier].append(deal)
 
     eligible = list(tiers[1])
-    if not eligible and tiers[2]:
-        # 499 lopu okka deal kuda ledu: 999 varaku best deals, clear log.
-        eligible = list(tiers[2])
-        report["fallback_over_price"] = len(eligible)
-        msg = (f"₹{int(max_price_inr)} lopu deals levu — fallback ga "
-               f"₹{int(FALLBACK_MAX_PRICE_INR)} varaku deals teesukunnanu "
-               f"({len(eligible)} candidates).")
-        log.warning("%s", msg)
-        report["warnings"].append(msg)
-    elif tiers[2]:
-        report["over_price"] += len(tiers[2])
-        report["filtered"] += len(tiers[2])
     # Offer-only deals fill remaining slots (exact price ledu ani post
     # lo clear ga untundi); priced deals ki first preference.
     eligible.extend(tiers[3])
@@ -1391,15 +1413,14 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         "Deal filter stages: seen=%d not_shopping=%d expired=%d "
         "out_of_stock=%d no_discount=%d no_price=%d over_price=%d "
         "invalid=%d not_affiliated=%d duplicates=%d unverified=%d verified=%d "
-        "offer_only_selected=%d fallback_999=%d selected=%d queued=%d "
+        "offer_only_selected=%d selected=%d queued=%d "
         "queue_before=%d queue_cap=%d rescheduled=%d",
         report["seen"], report["not_shopping"], report["expired"],
         report["out_of_stock"],
         report["no_discount"], report["no_price"], report["over_price"],
         report["invalid"], report["affiliate_blocked"],
         report["duplicates"], report["unverified"], report["verified"],
-        report["offer_only"],
-        report["fallback_over_price"], len(report["selected"]),
+        report["offer_only"], len(report["selected"]),
         report["queued"], report["queue_before"], report["queue_cap"],
         report["rescheduled"],
     )
@@ -2366,7 +2387,8 @@ def handle_message(api, config, store, update, now=None, opener=None):
                 f"Auto-search: {'ON' if config.fetch_configured else 'OFF (credentials ledu)'}"
                 f" (Cuelinks: {'ON' if config.cuelinks_configured else 'OFF'}, "
                 f"Groq: {'ON' if config.groq_configured else 'template'})"
-                f" | Max price: {_money(config.max_price_inr)}",
+                + (" | Max price: no cap" if not config.max_price_inr
+                   else f" | Max price: {_money(config.max_price_inr)}"),
             )
             return "status"
         if command == "/fetch":
@@ -2520,7 +2542,8 @@ def main(argv=None):
             print("Groq AI formatter:", "set undi" if config.groq_configured else "ledu (template format)")
             print("Flipkart Affiliate API:", "set undi" if config.flipkart_configured else "ledu")
             print(f"Affiliate feed URLs: {len(config.deal_feed_urls)}")
-            print(f"Max price: {_money(config.max_price_inr)} | Keywords: {', '.join(config.flipkart_keywords)}")
+            cap = "no cap" if not config.max_price_inr else _money(config.max_price_inr)
+            print(f"Max price: {cap} | Keywords: {', '.join(config.flipkart_keywords)}")
             return 0
         if mode == "purge-queue":
             slots_before = {d.get("id"): d.get("scheduled_for")
