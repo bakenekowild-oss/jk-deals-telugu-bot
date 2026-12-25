@@ -14,9 +14,10 @@
     "https://clnk.in/FblL",
     "https://clnk.in/Fbmn",
     "https://clnk.in/FblS",
-    "https://clnk.in/FblV"
+    "https://clnk.in/FblV",
+    "https://clnk.in/Fc3r"
   ],
-  "next_id": 21,
+  "next_id": 22,
   "posted_deals": [
     {
       "title": "boAt Bassheads 104 Wired Earphones",
@@ -324,6 +325,32 @@
       "created_at": "2026-12-25T13:14:32.789286+05:30",
       "scheduled_for": "2026-12-25T13:15:30.354226+05:30",
       "telegram_posted_at": "2026-12-25T13:15:30.354226+05:30"
+    },
+    {
+      "title": "Don’t Miss: Flat 30% Off on Curler Straightener!",
+      "price": 2699.0,
+      "mrp": null,
+      "url": "https://clnk.in/Fc3r",
+      "image_url": "https://havells.com/media/catalog/product/g/h/ghphhfcegn00_1.jpg",
+      "in_stock": true,
+      "offer_only": false,
+      "note": "Havells deal — Get a whopping 30% off on our fabulous Curler Straightener.Only Rs. 2799 for a limited time!New users can get up to Rs. 1000 cashback.Claim your savings and shop now!",
+      "source": "cuelinks",
+      "merchant": "Havells",
+      "expires_at": "2026-12-31T00:00:00+05:30",
+      "category": "Home & Kitchen",
+      "destination_url": "https://havells.com/home-appliances/hc4055-havells-curler-straightener-ghphhfcegn00.html",
+      "percent_off": 30,
+      "discount_text": "30% OFF",
+      "rating": null,
+      "review_count": 0,
+      "popularity": 0,
+      "deal_score": 62.0,
+      "fetched_at": "2026-12-26T04:29:18.987940+05:30",
+      "id": 21,
+      "created_at": "2026-12-26T04:29:18.987940+05:30",
+      "scheduled_for": "2026-12-26T04:30:15.031314+05:30",
+      "telegram_posted_at": "2026-12-26T04:30:15.031314+05:30"
     }
   ],
   "video": {
@@ -341,7 +368,8 @@
       "13",
       "14",
       "19",
-      "20"
+      "20",
+      "21"
     ],
     "posted": {
       "19": {
@@ -349,10 +377,13 @@
       },
       "20": {
         "youtube": "PSAog56jR3g"
+      },
+      "21": {
+        "youtube": "AjjK4Zz2ltA"
       }
     },
     "daily": {
-      "date": "2026-12-25",
+      "date": "2026-12-26",
       "count": 1
     }
   }
