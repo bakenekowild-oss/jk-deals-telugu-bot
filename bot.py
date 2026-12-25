@@ -517,7 +517,7 @@ def apply_amazon_tag(deal, associate_tag, now=None):
 # --------------------------------------------------------------------------
 def empty_state():
     return {"paused": False, "queue": [], "posted_urls": [], "next_id": 1,
-            "posted_deals": [], "video": {"used": [], "posted": {},
+            "posted_deals": [], "last_support_promo_at": None, "video": {"used": [], "posted": {},
                                           "daily": {"date": "", "count": 0}}}
 
 
@@ -2157,6 +2157,40 @@ def post_deal(api, config, deal):
         api.send_message(config.channel_id, text, buy_keyboard(deal))
 
 
+SUPPORT_PROMO_INTERVAL_DAYS = 3
+SUPPORT_PROMO_MIN_DEAL_POSTS = 3
+SUPPORT_PROMO_TEXT = (
+    "🙏 <b>Please support cheyyandi!</b>\n\n"
+    "Meeku ee deals nachithe, <b>@JKDealsTelugu</b> follow chesi "
+    "mee friends ki kuda share cheyyandi.\n"
+    "Roju best deals kosam channel ni follow avvadam marchipokandi! ❤️"
+)
+
+def support_promo_due(state, now, deals_posted_this_run=0):
+    """Occasional promo: max once/3 days, only amid real deal posting."""
+    if deals_posted_this_run < 1:
+        return False
+    if len(state.get("posted_deals", [])) < SUPPORT_PROMO_MIN_DEAL_POSTS:
+        return False
+    last = state.get("last_support_promo_at")
+    if not last:
+        return True
+    try:
+        last_at = datetime.fromisoformat(last)
+    except (TypeError, ValueError):
+        return True
+    return now - last_at >= timedelta(days=SUPPORT_PROMO_INTERVAL_DAYS)
+
+def maybe_post_support_promo(api, config, store, now, deals_posted_this_run=0):
+    if not support_promo_due(store.state, now, deals_posted_this_run):
+        return False
+    api.send_message(config.channel_id, SUPPORT_PROMO_TEXT)
+    store.state["last_support_promo_at"] = now.isoformat()
+    store.save()
+    log.info("Support/follow promo post ayyindi (3-day cap).")
+    return True
+
+
 def post_due_deals(api, config, store, now=None):
     """Post all due deals. Returns list of posted deal ids."""
     now = now or datetime.now(IST)
@@ -2206,6 +2240,10 @@ def post_due_deals(api, config, store, now=None):
         posted.append(deal["id"])
         log.info("Deal %s post ayyindi: %s", deal["id"], deal["title"])
         store.save()
+    try:
+        maybe_post_support_promo(api, config, store, now, len(posted))
+    except TelegramError as exc:
+        log.warning("Support promo post avvaledu: %s", exc)
     return posted
 
 
