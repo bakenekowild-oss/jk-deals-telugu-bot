@@ -224,7 +224,8 @@ class FeedTests(unittest.TestCase):
 
 class ProcessCandidatesTests(unittest.TestCase):
     def _cand(self, title, price, mrp, url):
-        return bot._clean_candidate(title, price, mrp, url, source="feed1")
+        return bot._clean_candidate(title, price, mrp, url, source="feed1",
+                                    image_url="https://img.example.com/x.jpg")
 
     def test_rank_dedupe_limit(self):
         state = bot.empty_state()
