@@ -396,3 +396,28 @@ class AdBriefTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AllPriceBestDealsTests(unittest.TestCase):
+    def test_washing_machine_over_499_queues_and_ranks_by_value(self):
+        state = bot.empty_state()
+        cands = [
+            {"title": "Small Gadget", "price": 299, "mrp": 499,
+             "url": "https://www.flipkart.com/small/p/itm1?affid=x",
+             "image_url": "https://img.example/small.jpg", "in_stock": True,
+             "merchant": "Flipkart", "category": "gadgets"},
+            {"title": "LG Washing Machine", "price": 24999, "mrp": 44999,
+             "url": "https://www.flipkart.com/wm/p/itm2?affid=x",
+             "image_url": "https://img.example/wm.jpg", "in_stock": True,
+             "merchant": "Flipkart", "category": "appliances",
+             "rating": 4.6, "review_count": 12000},
+        ]
+        report = bot.process_candidates(state, cands, TIMES, NOW, limit=2)
+        self.assertEqual(report["over_price"], 0)
+        self.assertEqual(report["queued"], 2)
+        titles = [d["title"] for d in report["selected"]]
+        self.assertIn("LG Washing Machine", titles)
+
+    def test_default_config_has_no_price_cap(self):
+        cfg = bot.Config.from_env({})
+        self.assertEqual(cfg.max_price_inr, 0)
