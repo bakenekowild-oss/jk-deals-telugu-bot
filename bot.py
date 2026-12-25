@@ -44,6 +44,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import deal_verify
+
 IST = ZoneInfo("Asia/Kolkata")
 log = logging.getLogger("telegram-shopping-bot")
 
@@ -716,6 +718,26 @@ def _first_present(mapping, keys):
     return None
 
 
+
+_TRUE_STOCK = (True, "true", "True", 1, "1", "yes", "in_stock", "available")
+_FALSE_STOCK = (False, "false", "False", 0, "0", "no", "out_of_stock",
+                "outofstock", "sold_out", "unavailable")
+
+
+def _stock_state(raw):
+    """Tri-state stock: True / False / None(unknown, field absent).
+
+    Unknown must never be counted as out-of-stock (that filtered
+    29/29 Cuelinks candidates); unknown candidates go through
+    destination-page verification instead.
+    """
+    if raw in _TRUE_STOCK:
+        return True
+    if raw in _FALSE_STOCK:
+        return False
+    return None
+
+
 def parse_expiry(value):
     """Parse ISO / RFC-822 / YYYY-MM-DD / epoch expiry -> aware datetime|None."""
     if value in (None, ""):
@@ -869,8 +891,8 @@ def parse_flipkart_products(payload, affiliate_id):
         if url and affiliate_id and _is_http_url(str(url)) \
                 and not get_query_param(str(url), "affid"):
             url = append_query_param(str(url), "affid", affiliate_id)
-        in_stock_raw = _first_present(info, ("inStock", "in_stock", "available"))
-        in_stock = in_stock_raw in (True, "true", "True", 1, "1", "yes", "in_stock", "available")
+        in_stock = _stock_state(
+            _first_present(info, ("inStock", "in_stock", "available")))
         candidates.append(_clean_candidate(
             title=_first_present(info, ("title", "productTitle", "name")),
             price=_first_present(info, (
@@ -951,8 +973,8 @@ def _candidate_from_mapping(item, source):
         source=source,
         merchant=merchant,
         expires_at=_first_present(item, _FEED_EXPIRY_KEYS),
-        in_stock=_first_present(item, ("in_stock", "inStock", "available"))
-        in (True, "true", "True", 1, "1", "yes", "in_stock", "available"),
+        in_stock=_stock_state(
+            _first_present(item, ("in_stock", "inStock", "available"))),
     )
 
 
@@ -1186,7 +1208,8 @@ FALLBACK_MAX_PRICE_INR = 999.0
 
 
 def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
-                       dry_run=False, limit=5, amazon_tag="", flipkart_id=""):
+                       dry_run=False, limit=5, amazon_tag="", flipkart_id="",
+                       verify_fn=None):
     """Filter/dedupe/rank candidates and queue the best into IST slots.
 
     Stage counts report + log lo untayi (seen/not_shopping/expired/
@@ -1212,7 +1235,8 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         "affiliate_blocked": 0, "warnings": [],
         "out_of_stock": 0, "no_discount": 0, "no_price": 0,
         "over_price": 0, "offer_only": 0, "fallback_over_price": 0,
-        "not_shopping": 0, "queue_before": queue_before,
+        "not_shopping": 0, "unverified": 0, "verified": 0,
+        "queue_before": queue_before,
         "queue_cap": limit, "queue_room": room, "rescheduled": 0,
     }
     if not dry_run:
@@ -1230,11 +1254,29 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
             report["expired"] += 1
             report["filtered"] += 1
             continue
-        if cand.get("in_stock") is not True:
-            # Exact rule: stock verify avvakapothe post cheyyamu.
+        if cand.get("in_stock") is False:
             report["out_of_stock"] += 1
             report["filtered"] += 1
             continue
+        # Unknown stock / no exact price / no real image: destination
+        # page meeda verify cheyyali. Verified ayithe matrame queue;
+        # unverified ni out-of-stock ani cheppamu, post kuda cheyyamu.
+        if (cand.get("in_stock") is not True or cand.get("price") is None
+                or not cand.get("image_url")):
+            verify = verify_fn or deal_verify.verify_candidate
+            status, cand = verify(cand)
+            if status == "out_of_stock":
+                report["out_of_stock"] += 1
+                report["filtered"] += 1
+                continue
+            if status != "verified":
+                report["unverified"] += 1
+                report["filtered"] += 1
+                continue
+            report["verified"] += 1
+            if cand.get("mrp") is not None and cand.get("price") is not None \
+                    and cand["mrp"] <= cand["price"]:
+                cand = dict(cand, mrp=None)
         if cand.get("require_discount") and not _candidate_discount(cand) \
                 and not cand.get("discount_text"):
             # Check-before-post: no genuine discount, no post.
@@ -1277,6 +1319,7 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
         deal["percent_off"] = int(cand.get("percent_off") or 0)
         deal["discount_text"] = cand.get("discount_text") or ""
         deal["offer_only"] = offer_only
+        deal["in_stock"] = True
         deal["fetched_at"] = now.isoformat()
         try:
             deal, warnings = prepare_affiliate_deal(
@@ -1347,14 +1390,15 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=499.0,
     log.info(
         "Deal filter stages: seen=%d not_shopping=%d expired=%d "
         "out_of_stock=%d no_discount=%d no_price=%d over_price=%d "
-        "invalid=%d not_affiliated=%d duplicates=%d "
+        "invalid=%d not_affiliated=%d duplicates=%d unverified=%d verified=%d "
         "offer_only_selected=%d fallback_999=%d selected=%d queued=%d "
         "queue_before=%d queue_cap=%d rescheduled=%d",
         report["seen"], report["not_shopping"], report["expired"],
         report["out_of_stock"],
         report["no_discount"], report["no_price"], report["over_price"],
         report["invalid"], report["affiliate_blocked"],
-        report["duplicates"], report["offer_only"],
+        report["duplicates"], report["unverified"], report["verified"],
+        report["offer_only"],
         report["fallback_over_price"], len(report["selected"]),
         report["queued"], report["queue_before"], report["queue_cap"],
         report["rescheduled"],
@@ -1456,7 +1500,8 @@ def format_fetch_report(report):
         f"{report.get('no_discount', 0)}, no-price "
         f"{report.get('no_price', 0)}, over-price "
         f"{report.get('over_price', 0)}, invalid {report['invalid']}, "
-        f"not-affiliated {report.get('affiliate_blocked', 0)}) | "
+        f"not-affiliated {report.get('affiliate_blocked', 0)}, "
+        f"unverified {report.get('unverified', 0)}) | "
         f"Duplicates: {report['duplicates']} | "
         f"Offer-only: {report.get('offer_only', 0)} | "
         f"Queued: {report['queued']}",
@@ -1647,9 +1692,8 @@ def parse_cuelinks_offers(payload, stats=None):
             note = (note + f" Coupon code: {coupon}").strip()
         if merchant and merchant.lower() not in note.lower():
             note = f"{merchant} deal" + (f" — {note}" if note else "")
-        in_stock_raw = _first_present(
-            offer, ("in_stock", "inStock", "available", "stock_status"))
-        in_stock = in_stock_raw in (True, "true", "True", 1, "1", "yes", "in_stock", "available")
+        in_stock = _stock_state(_first_present(
+            offer, ("in_stock", "inStock", "available", "stock_status")))
         image = _first_present(offer, (
             "image_url", "image", "thumbnail", "imageUrl", "banner_url",
             "creative_url", "logo_url"))
@@ -2105,6 +2149,20 @@ def post_due_deals(api, config, store, now=None):
         store.save()
     posted = []
     for deal in select_due(store.state, now):
+        # Automated deal ayithe post mundu destination malli verify:
+        # price/stock marithe post cheyyamu, next reserve deal ki vellali.
+        if deal.get("destination_url"):
+            status, enriched = deal_verify.verify_candidate(deal)
+            if status != "verified":
+                log.warning("Post mundu verify fail (%s), skip: %s",
+                            status, deal.get("title"))
+                remove_deal(store.state, deal["id"]); store.save(); continue
+            deal.update({k: enriched[k] for k in
+                         ("price", "image_url", "in_stock")
+                         if enriched.get(k) is not None})
+            if deal.get("mrp") is not None and deal["mrp"] <= deal["price"]:
+                deal["mrp"] = None
+            deal.pop("message_text", None)
         problems = validate_exact_deal(deal)
         if problems:
             log.warning("Exact deal kaadhu, Telegram post skip (%s): %s",
