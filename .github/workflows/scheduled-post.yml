@@ -38,6 +38,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 concurrency:
   group: scheduled-deal-posts
@@ -101,6 +102,14 @@ jobs:
           else
             echo "YT secrets levu - deals Short skip chestunnanu."
           fi
+      - name: Alert issue on failure (silent green runs vaddu)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --title "JK Deals automation run failed $(date -u +%F)" \
+            --body "Workflow run ${{ github.run_id }} failed. Logs chudandi: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            || echo "Issue create avvaledu"
       - name: Commit updated state
         run: |
           if git diff --quiet -- state.json; then
