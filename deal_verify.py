@@ -57,7 +57,7 @@ def parse_destination(html):
     in_stock is True / False / None(unknown). price None = no exact
     price proven on the page.
     """
-    result = {"price": None, "mrp": None, "image_url": "", "in_stock": None}
+    result = {"price": None, "mrp": None, "image_url": "", "in_stock": None, "currency": None, "is_collection": False, "single_product": False}
     for block in re.findall(
             r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
             html, re.S | re.I):
@@ -68,6 +68,11 @@ def parse_destination(html):
         pairs = []
         _walk_jsonld(data, pairs)
         for product, offer in pairs:
+            if str(product.get("@type", "")).lower() == "product":
+                result["single_product"] = True
+            cur = str(offer.get("priceCurrency") or "").upper()
+            if cur:
+                result["currency"] = cur
             price = _money(offer.get("price") or offer.get("lowPrice"))
             if price and result["price"] is None:
                 result["price"] = price
@@ -83,6 +88,16 @@ def parse_destination(html):
                 image = image.get("url") or ""
             if image and not result["image_url"]:
                 result["image_url"] = str(image)
+    cm = re.search(r'<meta[^>]+(?:property|name)=["\'](?:product:price:currency|og:price:currency)["\'][^>]+content=["\']([A-Za-z]{3})["\']', html, re.I)
+    if cm:
+        result["currency"] = cm.group(1).upper()
+    if result["currency"] is None:
+        if "$" in html or re.search(r'\bUSD\b', html):
+            result["currency"] = "USD"
+        elif "₹" in html or re.search(r'\bINR\b', html) or re.search(r'\bRs\.?\s*[0-9]', html):
+            result["currency"] = "INR"
+    if re.search(r'og:type["\'][^>]+content=["\']product\.group', html, re.I):
+        result["is_collection"] = True
     if result["price"] is None:
         m = re.search(
             r'<meta[^>]+(?:property|name)=["\'](?:product:price:amount|'
@@ -123,6 +138,10 @@ def verify_candidate(candidate, opener=None, timeout=8):
     except Exception:
         return "unverified", candidate
     page = parse_destination(html)
+    if re.search(r'/(collections?|category|categories|search)(/|\?|$)', url, re.I) and not page["single_product"]:
+        page["is_collection"] = True
+    if page["is_collection"] or page["currency"] != "INR":
+        return "unverified", candidate
     if page["in_stock"] is False:
         return "out_of_stock", candidate
     enriched = dict(candidate)
