@@ -7,6 +7,9 @@ Image lekapothe video cheyyamu (gradient/stock photo vadamu) - product
 page (destination_url) nunchi og:image theesthe adhe product image.
 """
 import asyncio
+import math
+import struct
+import wave
 import hashlib
 import html
 import json
@@ -27,6 +30,9 @@ TTS_RATE = os.environ.get("TTS_RATE", "+18%")
 VIDEO_SECONDS = 10.0
 TRANSITIONS = ["fade", "slideleft", "circleopen", "wipeleft", "fade"]
 TELEGRAM = "@JKDealsTelugu"
+# User rule (2026-12-26): voice ON + soft background music under voice.
+MUSIC_ENABLED = os.environ.get("DEAL_MUSIC", "1") not in ("0", "false", "False")
+MUSIC_VOLUME_DB = float(os.environ.get("DEAL_MUSIC_VOLUME_DB", "-22"))
 UA = "Mozilla/5.0 (compatible; JKDealsTeluguBot/1.0; +https://t.me/JKDealsTelugu)"
 
 
@@ -102,6 +108,58 @@ def make_voice(deal, out_mp3):
     # Voice fail ayithe video post cheyyamu (silent video vadhu).
     asyncio.run(_tts(script_text(deal), out_mp3))
     return out_mp3
+
+
+def make_background_music(out_wav, seconds=VIDEO_SECONDS, sample_rate=44100):
+    """Licence-safe music: original chord pad generated in code.
+
+    No external/downloaded track, sample or melody is used, so there is
+    no copyright/licence dependency. Soft C-G-Am-F pad, gentle pulse,
+    fade in/out; final level/ducking is applied in the ffmpeg mix.
+    """
+    chords = [(261.63, 329.63, 392.00), (196.00, 246.94, 293.66),
+              (220.00, 261.63, 329.63), (174.61, 220.00, 261.63)]
+    total = int(seconds * sample_rate)
+    frames = bytearray()
+    for i in range(total):
+        t = i / sample_rate
+        chord = chords[int(t / (seconds / len(chords))) % len(chords)]
+        # Crossfade chord changes over 0.4s to avoid clicks.
+        pos = (t % (seconds / len(chords)))
+        nxt = chords[(int(t / (seconds / len(chords))) + 1) % len(chords)]
+        blend = max(0.0, min(1.0, (pos - (seconds / len(chords) - 0.4)) / 0.4))
+        val = 0.0
+        for a, b in zip(chord, nxt):
+            val += (1 - blend) * math.sin(2 * math.pi * a * t)
+            val += blend * math.sin(2 * math.pi * b * t)
+            val += 0.25 * math.sin(4 * math.pi * a * t)  # soft harmonic
+        pulse = 0.82 + 0.18 * math.sin(2 * math.pi * 2 * t)
+        fade = min(1.0, t / 0.6, max(0.0, (seconds - t) / 0.8))
+        sample = int(max(-1.0, min(1.0, val / 4.5 * pulse * fade)) * 32767)
+        frames += struct.pack("<hh", sample, sample)
+    with wave.open(out_wav, "wb") as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(sample_rate)
+        w.writeframes(bytes(frames))
+    return out_wav
+
+
+def audio_filters(voice_idx, music_idx, tempo, dur):
+    """Voice first; music low (-22dB default) and sidechain-ducked."""
+    if music_idx is None:
+        return [f"[{voice_idx}:a]atempo={tempo:.3f},apad,atrim=0:{dur:.2f},"
+                f"loudnorm=I=-16:TP=-1.5:LRA=11[aout]"]
+    vol = max(-36.0, min(-12.0, MUSIC_VOLUME_DB))
+    return [
+        f"[{voice_idx}:a]atempo={tempo:.3f},apad,atrim=0:{dur:.2f},"
+        f"asplit=2[voice][voicekey]",
+        f"[{music_idx}:a]atrim=0:{dur:.2f},asetpts=PTS-STARTPTS,"
+        f"volume={vol:.1f}dB,afade=t=in:st=0:d=0.6,"
+        f"afade=t=out:st={max(0.0, dur-0.8):.2f}:d=0.8[music]",
+        "[music][voicekey]sidechaincompress=threshold=0.02:ratio=8:"
+        "attack=20:release=350:makeup=1[ducked]",
+        "[voice][ducked]amix=inputs=2:duration=first:normalize=0,"
+        "loudnorm=I=-16:TP=-1.5:LRA=11,alimiter=limit=0.95[aout]",
+    ]
 
 
 def duration(path):
@@ -359,7 +417,9 @@ def make_video(deal, out_mp4, workdir="build"):
     images = collect_product_images(deal, workdir, limit=6)
     n = max(3, min(6, len(images)))  # unna pictures anni display avuthayi
     scene_imgs = scene_images(images, n)
-    voice = make_voice(deal, os.path.join(workdir, "voice.mp3"))
+    voice = make_voice(deal, os.path.join(workdir, "voice.mp3"))  # voice ON, mandatory
+    music = (make_background_music(os.path.join(workdir, "music.wav"))
+             if MUSIC_ENABLED else None)
     vdur = duration(voice)
     tempo = max(1.0, min(1.4, vdur / 9.7)) if vdur > 9.7 else 1.0
     dur = VIDEO_SECONDS
@@ -424,13 +484,14 @@ def make_video(deal, out_mp4, workdir="build"):
         f"[{cur}]drawbox=x=0:y=ih-150:w=iw:h=150:color=0x131921:t=fill,"
         f"drawtext=expansion=none:fontfile={font}:textfile={bar}:fontsize=46:"
         f"fontcolor=white:x=(w-text_w)/2:y=h-100[vout]")
-    filters.append(
-        f"[{n}:a]atempo={tempo:.3f},apad,atrim=0:{dur:.2f},"
-        f"loudnorm=I=-16:TP=-1.5:LRA=11[aout]")
+    filters += audio_filters(n, n + 1 if music else None, tempo, dur)
     cmd = ["ffmpeg", "-y"]
     for img in scene_imgs:
         cmd += ["-loop", "1", "-t", f"{seg:.3f}", "-i", img]
-    cmd += ["-i", voice, "-filter_complex", ";".join(filters),
+    cmd += ["-i", voice]
+    if music:
+        cmd += ["-i", music]
+    cmd += ["-filter_complex", ";".join(filters),
             "-map", "[vout]", "-map", "[aout]", "-t", f"{dur:.2f}",
             "-r", str(fps), "-c:v", "libx264", "-preset", "medium",
             "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac",
