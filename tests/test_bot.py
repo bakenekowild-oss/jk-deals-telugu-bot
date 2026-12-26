@@ -118,6 +118,13 @@ class ValidationTests(unittest.TestCase):
 
 
 class QueueTests(unittest.TestCase):
+    def setUp(self):
+        self._orig_verify = bot.deal_verify.verify_candidate
+        bot.deal_verify.verify_candidate = lambda deal: ("out_of_stock", deal) if deal.get("in_stock") is False else (
+            "verified", dict(deal, price_verified_exact=True,
+                             verified_price=deal.get("price")))
+        self.addCleanup(setattr, bot.deal_verify, "verify_candidate",
+                        self._orig_verify)
     def test_duplicate_url_guard_queue_and_posted(self):
         state = bot.empty_state()
         bot.add_deal(state, sample_deal(), TIMES, NOW)

@@ -9,7 +9,7 @@ Prathi deal ki thana own video; roju cap 5. Partial success record
 state.json video.posted lo untundi, duplicate post avvadhu.
 Placeholder/sample/no-image deals reject. Secrets env matrame.
 Real mode lo upload mundu fresh stock/price gate: destination_url page
-JSON-LD Product offers lo InStock + price (deal price ki 10% lopala)
+JSON-LD Product offers lo InStock + price (deal price exact ga)
 confirm avvakapothe post cheyyamu (check-before-action). Verify avvaleni
 page (JSON-LD leni Amazon page laantidi) kuda skip avuthundi.
 Usage: python3 -m video.main [--dry-run] [--limit N] [--platform youtube]
@@ -39,7 +39,7 @@ PLATFORM_SECRETS = {
     "instagram": ("IG_USER_ID", "IG_ACCESS_TOKEN"),
     "youtube": ("YT_CLIENT_ID", "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN"),
 }
-PRICE_TOLERANCE = 0.10  # page price deal price ki 10% lopala undali
+PRICE_TOLERANCE = 0.0  # exact price only; no tolerance
 FETCH_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
 
@@ -140,16 +140,15 @@ def _fetch_page(url, timeout=15):
         return resp.read(2_000_000).decode("utf-8", "ignore")
 
 
-def _price_value(raw):
-    if isinstance(raw, (int, float)):
-        return float(raw)
-    if isinstance(raw, str):
-        cleaned = re.sub(r"[^0-9.]", "", raw.replace(",", ""))
-        try:
-            return float(cleaned) if cleaned else None
-        except ValueError:
-            return None
-    return None
+
+def _price_value(value):
+    if isinstance(value,bool) or value is None: return None
+    if isinstance(value,(int,float)): amount=float(value)
+    else:
+        text=str(value).strip().replace(',','')
+        if not re.fullmatch(r'\d+(?:\.\d{1,2})?',text): return None
+        amount=float(text)
+    return amount if amount>0 and amount==amount and abs(amount)!=float('inf') else None
 
 
 def _product_offers(node, offers):
@@ -207,7 +206,11 @@ def verify_fresh_stock(deal, fetch_fn=None, timeout=15):
             saw_availability = True
         if availability.rstrip("/").rsplit("/", 1)[-1].lower() != "instock":
             continue
-        price = _price_value(offer.get("price", offer.get("lowPrice")))
+        if offer.get("lowPrice") is not None or offer.get("highPrice") is not None:
+            continue
+        if str(offer.get("priceCurrency") or "").strip().upper() != "INR":
+            continue
+        price = _price_value(offer.get("price"))
         if price is None and isinstance(offer.get("priceSpecification"), dict):
             price = _price_value(offer["priceSpecification"].get("price"))
         in_stock_prices.append(price)
@@ -218,12 +221,12 @@ def verify_fresh_stock(deal, fetch_fn=None, timeout=15):
     priced = [p for p in in_stock_prices if p is not None and p > 0]
     if not priced:
         return ["fresh stock verify avvaledu: InStock offer lo price ledhu"]
-    if isinstance(deal_price, (int, float)) and deal_price > 0 and any(
-            abs(p - deal_price) <= PRICE_TOLERANCE * deal_price
-            for p in priced):
+    if (not isinstance(deal_price,bool) and isinstance(deal_price,(int,float))
+            and deal_price>0 and len({round(p,2) for p in priced})==1
+            and round(priced[0],2)==round(float(deal_price),2)):
         return []
     return [f"price teda ekkuva: page Rs.{priced[0]:g}, deal Rs.{deal_price} "
-            f"(10% lopala ledhu)"]
+            f"(exact price kaadhu)"]
 
 
 def eligible(state):

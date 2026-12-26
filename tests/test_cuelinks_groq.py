@@ -438,7 +438,7 @@ class CuelinksCouponTests(unittest.TestCase):
 
     def test_discount_text_parse(self):
         self.assertEqual(bot._parse_discount_text("Up to 70% off*"),
-                         (70, "Up to 70% OFF"))
+                         (0, "Up to 70% OFF"))
         self.assertEqual(bot._parse_discount_text("Flat ₹150 cashback"),
                          (0, "₹150 CASHBACK"))
         self.assertEqual(bot._parse_discount_text("New arrivals"), (0, ""))

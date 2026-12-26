@@ -100,6 +100,13 @@ FLIPKART_PAYLOAD = {
 
 
 class FlipkartTests(unittest.TestCase):
+    def setUp(self):
+        self._orig_verify = bot.deal_verify.verify_candidate
+        bot.deal_verify.verify_candidate = lambda deal: ("out_of_stock", deal) if deal.get("in_stock") is False or not deal.get("image_url") else (
+            "verified", dict(deal, price_verified_exact=True,
+                             verified_price=deal.get("price")))
+        self.addCleanup(setattr, bot.deal_verify, "verify_candidate",
+                        self._orig_verify)
     def test_parse_appends_affid_and_picks_special_price(self):
         cands = bot.parse_flipkart_products(FLIPKART_PAYLOAD, "myfkid")
         fan = cands[0]
@@ -223,6 +230,13 @@ class FeedTests(unittest.TestCase):
 
 
 class ProcessCandidatesTests(unittest.TestCase):
+    def setUp(self):
+        self._orig_verify = bot.deal_verify.verify_candidate
+        bot.deal_verify.verify_candidate = lambda deal: ("out_of_stock", deal) if deal.get("in_stock") is False or not deal.get("image_url") else (
+            "verified", dict(deal, price_verified_exact=True,
+                             verified_price=deal.get("price")))
+        self.addCleanup(setattr, bot.deal_verify, "verify_candidate",
+                        self._orig_verify)
     def _cand(self, title, price, mrp, url):
         return bot._clean_candidate(title, price, mrp, url, source="feed1",
                                     image_url="https://img.example.com/x.jpg")

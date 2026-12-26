@@ -194,11 +194,9 @@ class StockGateTests(unittest.TestCase):
         self.assertEqual(
             vm.verify_fresh_stock(dict(DEAL),
                                   fetch_fn=lambda u, t: _page()), [])
-        # 10% lopala price teda ok (320 -> 345)
-        self.assertEqual(
-            vm.verify_fresh_stock(dict(DEAL),
-                                  fetch_fn=lambda u, t: _page(price="345.00")),
-            [])
+        # exact-price only: 320 -> 345 is a mismatch, not within tolerance
+        self.assertTrue(vm.verify_fresh_stock(
+            dict(DEAL), fetch_fn=lambda u, t: _page(price="345.00")))
         r, state, calls = self._process(lambda d: [])
         self.assertEqual(r["status"], "posted")
         self.assertEqual(calls, ["video", "yt"])

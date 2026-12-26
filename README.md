@@ -205,8 +205,8 @@ Placeholder/sample deals reject avuthayi. Caption lo `#ad` untundi.
 
 **Fresh stock/price gate (check-before-action):** real mode lo upload mundu
 `destination_url` page fetch chesi JSON-LD Product offers check chestundi —
-availability `InStock` undali, page price deal price ki 10% lopala undali.
-Out-of-stock, price teda ekkuva, leda verify avvalekapothe (fetch fail,
+availability `InStock` undali, page price deal price exact ga undali.
+Out-of-stock, price teda unna, leda verify avvalekapothe (fetch fail,
 `destination_url` ledhu, JSON-LD offers levu) video post avvadhu, skip
 avuthundi. **Honest limit:** JSON-LD Product offers leni pages — chala
 Amazon product pages laantivi — verify avvalevu kabatti skip avuthayi;
