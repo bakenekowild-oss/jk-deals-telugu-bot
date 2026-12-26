@@ -1600,7 +1600,9 @@ def _parse_discount_text(*texts):
     if match:
         amount=int(match.group(1).replace(',',''))
         if amount>0: return 0,f'\u20b9{amount:,} {match.group(2).upper()}'
-    return 0,""
+    match=re.search(r'\b(free shipping|buy one get one|bogo)\b',blob,re.I)
+    if match: return 0,match.group(1).title()
+    return 0,''
 
 
 def parse_cuelinks_offers(payload, stats=None):
