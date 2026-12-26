@@ -66,7 +66,7 @@ def test_walk_pool_skips_unverified_and_fills_quota():
     assert len(verified) == 1
     assert verified[0]["price"] == 299
     assert verified[0]["offer_only"] is False
-    assert counts == {"seen": 3, "verified": 1,
+    assert counts == {"seen": 3, "verified": 1, "offer": 0,
                       "out_of_stock": 1, "unverified": 1}
 
 
