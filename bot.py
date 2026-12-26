@@ -259,19 +259,19 @@ def validate_deal(title, price, mrp, url, image_url="", allow_no_price=False):
         mrp = None  # price lekunda MRP chupinchamu (fake discount vadhu)
     else:
         try:
-            price = parse_money_value(price)
+            price = float(price)
         except (TypeError, ValueError):
             raise ValueError("Price number ga ivvandi, example: 299")
-        if not price:
+        if price <= 0:
             raise ValueError("Price 0 kanna ekkuva undali.")
     if mrp in (None, "", "-"):
         mrp_val = None
     else:
         try:
-            mrp_val = parse_money_value(mrp)
+            mrp_val = float(mrp)
         except (TypeError, ValueError):
             raise ValueError("MRP number ga ivvandi, leda '-' pettandi.")
-        if not mrp_val or mrp_val < price:
+        if mrp_val < price:
             raise ValueError(
                 "MRP price kanna takkuva undakudadu. Fake discount pettakandi."
             )
@@ -297,10 +297,10 @@ def validate_deal(title, price, mrp, url, image_url="", allow_no_price=False):
     }
 
 
-def discount_percent(price,mrp):
-    price=parse_money_value(price);mrp=parse_money_value(mrp)
-    if not price or not mrp or mrp<=price: return 0
-    return int(round((mrp-price)/mrp*100))
+def discount_percent(price, mrp):
+    if not price or not mrp or mrp <= price:
+        return 0
+    return round((mrp - price) * 100 / mrp)
 
 
 def _money(value):
@@ -308,6 +308,41 @@ def _money(value):
     if value == int(value):
         return f"₹{int(value):,}"
     return f"₹{value:,.2f}"
+
+
+
+_CURRENCY_AMOUNT_RE = re.compile(
+    r"(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]+)?)", re.IGNORECASE)
+
+
+def _strip_conflicting_amounts(text, deal):
+    """Drop sentences carrying a price that is not the verified price/MRP.
+
+    Cuelinks notes embed stale prices ("Only Rs. 2799") while the verified
+    destination price is different (₹2,699 on 26 Dec). Exact-price rule:
+    a conflicting amount must never reach the post.
+    """
+    allowed = set()
+    for key in ("price", "mrp"):
+        if deal.get(key):
+            allowed.add(int(float(deal[key])))
+    if not allowed:
+        # No proven price (offer deal): any amount in the note is an
+        # unproven/false price claim, so drop those sentences.
+        text = re.sub(r"\bRs\.\s*(?=[0-9])", "Rs ", text, flags=re.IGNORECASE)
+        kept = [sent for sent in re.split(r"(?<=[.!])\s+", text)
+                if not _CURRENCY_AMOUNT_RE.search(sent)]
+        return " ".join(kept).strip()
+    # "Rs. 2799" must stay one sentence, or the amount loses its marker.
+    text = re.sub(r"\bRs\.\s*(?=[0-9])", "Rs ", text, flags=re.IGNORECASE)
+    kept = []
+    for sentence in re.split(r"(?<=[.!])\s+", text):
+        amounts = [int(float(a.replace(",", "")))
+                   for a in _CURRENCY_AMOUNT_RE.findall(sentence)]
+        if amounts and any(a not in allowed for a in amounts):
+            continue
+        kept.append(sentence)
+    return " ".join(kept).strip()
 
 
 def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
@@ -318,13 +353,15 @@ def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
     """
     # message_text raw ga eppudu post cheyyamu: plain-link post bug
     # (22 Dec) malli rakudadhu. Prathi sari full template format.
-    pct = discount_percent(deal.get("price"), deal.get("mrp"))  # exact: computed only
+    pct = discount_percent(deal.get("price"), deal.get("mrp")) \
+        or int(deal.get("percent_off") or 0)
     lines = [
         "🚨 <b>LOOT DEAL ALERT</b> 🚨",
         "",
         f"🔥 <b>{html.escape(deal['title'])}</b> 🔥",
     ]
     note = " ".join(str(deal.get("note") or "").split())
+    note = _strip_conflicting_amounts(note, deal)
     lines.append(f"✨ {html.escape(note[:300])}" if note
                  else "✨ Daily use ki super useful deal!")
     lines.append("")
@@ -348,6 +385,8 @@ def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
         if offer_text:
             lines.append(f"🎁 <b>Offer: {html.escape(offer_text)}</b>")
         lines.append("✅ <b>Exact price link lo chudandi — offer chudandi!</b>")
+    if deal.get("stock_unknown") or deal.get("in_stock") is not True:
+        lines.append("⚠️ <b>Stock/price link lo check cheyandi</b>")
     merchant = " ".join(str(deal.get("merchant") or "").split())
     if merchant:
         lines.append(f"🛒 {html.escape(merchant)} lo available")
@@ -693,22 +732,24 @@ def remove_deal(state, deal_id):
 # Automatic deal search: Flipkart Affiliate API + affiliate-network feeds
 # (legitimate affiliate sources only — no scraping, no copying channels)
 # --------------------------------------------------------------------------
-
 def parse_money_value(value):
-    if isinstance(value,bool) or value is None: return None
-    if isinstance(value,dict):
-        for key in ("amount","value","price","sellingPrice"):
-            if key in value: return parse_money_value(value[key])
+    """Parse 299 / '₹1,299' / {'amount': 299} / {'value': '299'} -> float|None."""
+    if value is None:
         return None
-    if isinstance(value,(int,float)): amount=float(value)
-    else:
-        text=str(value).strip()
-        text=re.sub(r'^(?:\u20b9|Rs\.?|INR)\s*','',text,flags=re.I)
-        text=re.sub(r'\s*(?:/-|\u20b9|Rs\.?|INR)$','',text,flags=re.I)
-        text=text.replace(',','').strip()
-        if not re.fullmatch(r'\d+(?:\.\d{1,2})?',text): return None
-        amount=float(text)
-    return amount if amount>0 and amount==amount and abs(amount)!=float('inf') else None
+    if isinstance(value, dict):
+        for key in ("amount", "value", "price", "sellingPrice"):
+            if key in value:
+                return parse_money_value(value[key])
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = re.sub(r"[^0-9.]", "", str(value).replace(",", ""))
+    if not text or text == ".":
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
 
 
 def _first_present(mapping, keys):
@@ -1247,9 +1288,11 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
 
     No price cap by default (max_price_inr=0): washing machines,
     electronics and every shopping category compete on genuine
-    discount %, ₹ savings and rating/popularity. Exact INR price,
-    stock, image and affiliate verification still required; collection,
-    USD and coupon-only deals never queue.
+    discount %, ₹ savings and rating/popularity. Relaxed (26 Dec):
+    exact INR price when the destination proves it; coupon/offer deals
+    queue as offer-only with affiliate link + #ad and no price claim;
+    stock unknown queues labelled check-price. Proven non-INR currency,
+    proven out-of-stock and collection false prices never queue.
     Returns a report dict. In dry-run the state is not mutated.
     """
     # Total queue cap: `limit` (FETCH_MAX_QUEUE, default 5) queue motham
@@ -1263,7 +1306,7 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
         "affiliate_blocked": 0, "warnings": [],
         "out_of_stock": 0, "no_discount": 0, "no_price": 0,
         "over_price": 0, "offer_only": 0, "fallback_over_price": 0,
-        "not_shopping": 0, "unverified": 0, "verified": 0, "price_mismatch": 0,
+        "not_shopping": 0, "unverified": 0, "verified": 0, "relaxed": 0,
         "queue_before": queue_before,
         "queue_cap": limit, "queue_room": room, "rescheduled": 0,
     }
@@ -1287,25 +1330,25 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
             report["filtered"] += 1
             continue
         # Unknown stock / no exact price / no real image: destination
-        # page meeda verify cheyyali. Verified ayithe matrame queue;
-        # unverified ni out-of-stock ani cheppamu, post kuda cheyyamu.
-        if True:  # exact-price only: always verify destination page
+        # check. 'verified' (exact INR+stock) and relaxed 'offer'
+        # (coupon/offer, no false price, stock unknown labelled) queue;
+        # proven out-of-stock / wrong currency never queue.
+        if (cand.get("in_stock") is not True or cand.get("price") is None
+                or not cand.get("image_url")):
             verify = verify_fn or deal_verify.verify_candidate
             status, cand = verify(cand)
             if status == "out_of_stock":
                 report["out_of_stock"] += 1
                 report["filtered"] += 1
                 continue
-            if status != "verified":
-                if status == "price_mismatch":
-                    report["price_mismatch"] += 1
+            if status not in ("verified", "offer"):
                 report["unverified"] += 1
                 report["filtered"] += 1
                 continue
-            report["verified"] += 1
+            report["verified" if status == "verified" else "relaxed"] += 1
             if cand.get("mrp") is not None and cand.get("price") is not None \
                     and cand["mrp"] <= cand["price"]:
-                cand = dict(cand, mrp=None, percent_off=None, discount_text=None)
+                cand = dict(cand, mrp=None)
         if cand.get("require_discount") and not _candidate_discount(cand) \
                 and not cand.get("discount_text"):
             # Check-before-post: no genuine discount, no post.
@@ -1319,10 +1362,9 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
             report["filtered"] += 1
             continue
         if offer_only:
-            # Exact rule: exact price leni deal Telegram lo kuda post cheyyamu.
-            report["no_price"] += 1
-            report["filtered"] += 1
-            continue
+            # Relaxed: coupon/offer queues after priced deals (tier 3),
+            # post lo exact price claim undadhu, #ad untundi.
+            tier = 3
         elif max_price_inr and price > max_price_inr:
             # Only when an operator explicitly configures a cap.
             report["over_price"] += 1
@@ -1347,11 +1389,13 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
         deal["percent_off"] = int(cand.get("percent_off") or 0)
         deal["discount_text"] = cand.get("discount_text") or ""
         deal["offer_only"] = offer_only
+        deal["stock_unknown"] = bool(cand.get("stock_unknown")) or \
+            cand.get("in_stock") is not True
         deal["rating"] = cand.get("rating")
         deal["review_count"] = cand.get("review_count") or 0
         deal["popularity"] = cand.get("popularity") or 0
         deal["deal_score"] = round(deal_score(cand), 2)
-        deal["in_stock"] = True
+        deal["in_stock"] = cand.get("in_stock")
         deal["fetched_at"] = now.isoformat()
         try:
             deal, warnings = prepare_affiliate_deal(
@@ -1410,7 +1454,7 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
     log.info(
         "Deal filter stages: seen=%d not_shopping=%d expired=%d "
         "out_of_stock=%d no_discount=%d no_price=%d over_price=%d "
-        "invalid=%d not_affiliated=%d duplicates=%d unverified=%d verified=%d "
+        "invalid=%d not_affiliated=%d duplicates=%d unverified=%d verified=%d relaxed=%d "
         "offer_only_selected=%d selected=%d queued=%d "
         "queue_before=%d queue_cap=%d rescheduled=%d",
         report["seen"], report["not_shopping"], report["expired"],
@@ -1418,6 +1462,7 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
         report["no_discount"], report["no_price"], report["over_price"],
         report["invalid"], report["affiliate_blocked"],
         report["duplicates"], report["unverified"], report["verified"],
+        report["relaxed"],
         report["offer_only"], len(report["selected"]),
         report["queued"], report["queue_before"], report["queue_cap"],
         report["rescheduled"],
@@ -1526,7 +1571,8 @@ def format_fetch_report(report):
         f"Queued: {report['queued']}",
     ]
     for deal in report.get("selected", []):
-        pct = discount_percent(deal.get("price"), deal.get("mrp"))
+        pct = discount_percent(deal.get("price"), deal.get("mrp")) \
+            or int(deal.get("percent_off") or 0)
         if deal.get("price"):
             suffix = f" ({pct}% OFF)" if pct else ""
             lines.append(
@@ -1587,22 +1633,27 @@ def _destination_url(tracking_url):
     return inner if inner and _is_http_url(inner) else url
 
 
-
 def _parse_discount_text(*texts):
-    blob=' '.join(str(t or '') for t in texts)
-    match=re.search(r'(up to\s*)?(\d{1,3})\s*%\s*(off|discount|cashback)',blob,re.I)
-    if match:
-        pct=int(match.group(2))
-        if 1<=pct<=95:
-            label='Up to ' if match.group(1) else ''
-            return (0 if match.group(1) else pct),f'{label}{pct}% OFF'
-    match=re.search(r'(?:\u20b9|Rs\.?|INR)\s*([0-9][0-9,]*)\s*(off|cashback)',blob,re.I)
-    if match:
-        amount=int(match.group(1).replace(',',''))
-        if amount>0: return 0,f'\u20b9{amount:,} {match.group(2).upper()}'
-    match=re.search(r'\b(free shipping|buy one get one|bogo)\b',blob,re.I)
-    if match: return 0,match.group(1).title()
-    return 0,''
+    """Discount text nunchi (percent, clean_text). Invent cheyyamu.
+
+    'Flat 40% OFF', 'Up to 70% off', 'Rs.200 OFF', '₹150 cashback' lanti
+    API ichina text matrame parse chestham.
+    """
+    blob = " ".join(str(t or "") for t in texts)
+    blob = " ".join(blob.split())
+    m = re.search(r"(\d{1,3})\s*%\s*(?:off|discount|cashback)?", blob, re.I)
+    if m and 0 < int(m.group(1)) <= 95:
+        pct = int(m.group(1))
+        upto = "Up to " if re.search(r"up\s*to\s*$", blob[:m.start()], re.I) else ""
+        return pct, f"{upto}{pct}% OFF"
+    m = re.search(r"(?:flat\s*)?(?:rs\.?|₹|inr)\s*([0-9][0-9,]*)\s*"
+                  r"(off|cashback|discount)", blob, re.I)
+    if m:
+        return 0, f"₹{int(m.group(1).replace(',', '')):,} {m.group(2).upper()}"
+    m = re.search(r"\b(free shipping|buy one get one|bogo)\b", blob, re.I)
+    if m:
+        return 0, m.group(1).title()
+    return 0, ""
 
 
 def parse_cuelinks_offers(payload, stats=None):
@@ -1908,25 +1959,23 @@ def _groq_output_ok(text, deal):
         return False
     if "stock takkuva" in text.lower() or "low stock" in text.lower():
         return False  # unverified stock claim -> reject, use template
-    if not deal.get("price"):
-        return False  # offer-only: Groq vaddu, template safe
-    if isinstance(deal.get("price"),bool): return False
-    allowed = {round(float(deal["price"]),2)}
+    if not deal.get("price") or deal.get("stock_unknown"):
+        return False  # offer/stock-unknown: Groq vaddu, template safe
+    allowed = {int(deal["price"])}
     if deal.get("mrp"):
-        allowed.add(round(float(deal["mrp"]),2))
-    for amount in re.findall(r"(?:\u20b9|Rs\.?|INR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", text):
-        if round(float(amount.replace(",","")),2) not in allowed: return False
-    pct=discount_percent(deal.get("price"),deal.get("mrp"))
-    for claim in re.findall(r"([0-9]+(?:\.[0-9]+)?)\s*%",text):
-        if not pct or float(claim)!=float(pct): return False
+        allowed.add(int(deal["mrp"]))
+    for amount in _CURRENCY_AMOUNT_RE.findall(text):
+        if int(float(amount.replace(",", ""))) not in allowed:
+            return False  # invented price -> reject, use template
     return True
 
 
 def groq_format_deal(config, deal, opener=None):
     """Groq trendy message (HTML-escaped, link inserted) or None on failure."""
-    if not config.groq_configured or not deal.get("price"):
+    if not config.groq_configured or not deal.get("price") or deal.get("stock_unknown"):
         return None
-    pct = discount_percent(deal["price"], deal.get("mrp"))
+    pct = discount_percent(deal["price"], deal.get("mrp")) \
+        or int(deal.get("percent_off") or 0)
     facts = {
         "title": deal["title"],
         "price_inr": int(deal["price"]),
@@ -1934,7 +1983,7 @@ def groq_format_deal(config, deal, opener=None):
         "discount_percent": pct or None,
         "merchant": deal.get("merchant") or "",
         "category": deal.get("category") or "",
-        "note": deal.get("note") or "",
+        "note": _strip_conflicting_amounts(deal.get("note") or "", deal),
     }
     try:
         payload = _http_post_json(
@@ -2000,7 +2049,8 @@ def next_queued_deal(state):
 
 def generate_ad_brief(deal, channel_link=""):
     """Reusable advertisement-video script brief for one queued deal."""
-    pct = discount_percent(deal.get("price"), deal.get("mrp"))
+    pct = discount_percent(deal.get("price"), deal.get("mrp")) \
+        or int(deal.get("percent_off") or 0)
     if deal.get("price"):
         price_line = _money(deal["price"])
         if deal.get("mrp") and pct:
@@ -2115,31 +2165,47 @@ class TelegramAPI:
 # --------------------------------------------------------------------------
 # Posting
 # --------------------------------------------------------------------------
-def validate_exact_deal(deal):
-    """Exact-price only gate, anni surfaces ki (Telegram/Reel/Short)."""
+def validate_postable_deal(deal):
+    """Relaxed Telegram gate (26 Dec): priced or coupon/offer deals post.
+
+    Still blocked: no title, non-https/affiliate link missing, proven
+    out-of-stock, non-positive price, and a no-price deal with no
+    discount/offer info at all (nothing to earn from / say).
+    Stock unknown is allowed; format_deal labels check-price.
+    Video/Reel gate in video/main.py stays exact-price only.
+    """
     problems = []
     if not str(deal.get("title") or "").strip():
         problems.append("title ledhu")
     price = deal.get("price")
-    if not isinstance(price, (int, float)) or isinstance(price, bool) or price <= 0:
-        problems.append("exact price ledhu")
-    if deal.get("offer_only"):
-        problems.append("offer-only deal (exact price ledhu)")
-    if deal.get("in_stock") is not True:
-        problems.append("stock verify avvaledu / in-stock kaadhu")
+    if price is not None and (not isinstance(price, (int, float))
+                              or isinstance(price, bool) or price <= 0):
+        problems.append("price tappu")
+    if price is None and not (str(deal.get("discount_text") or "").strip()
+                              or deal.get("percent_off")):
+        problems.append("exact price ledu, offer/discount kuda ledhu")
+    if deal.get("in_stock") is False:
+        problems.append("out of stock")
     if not str(deal.get("url") or "").startswith("https://"):
         problems.append("affiliate buy link ledhu")
     return problems
 
 
+# Back-compat name for existing callers/tests.
+validate_exact_deal = validate_postable_deal
+
+
 def post_deal(api, config, deal):
-    problems = validate_exact_deal(deal)
+    problems = validate_postable_deal(deal)
     if problems:
         raise ValueError("Telegram post aapesanu: " + "; ".join(problems))
     # Groq ayina template ayina validated full format matrame;
     # plain link / message_text raw post avvadhu.
     text = format_deal_message(config, deal)
-    for must in (deal["title"], _money(deal["price"]), deal["url"], "#ad"):
+    musts = [deal["title"], deal["url"], "#ad"]
+    if deal.get("price"):
+        musts.append(_money(deal["price"]))
+    for must in musts:
         if html.escape(str(must)) not in text and str(must) not in text:
             text = format_deal({k: v for k, v in deal.items()
                                 if k != "message_text"}, config.disclosure)
@@ -2199,21 +2265,25 @@ def post_due_deals(api, config, store, now=None):
     for deal in select_due(store.state, now):
         # Automated deal ayithe post mundu destination malli verify:
         # price/stock marithe post cheyyamu, next reserve deal ki vellali.
-        if deal.get("price") is not None:  # exact-price only, every source
+        if deal.get("destination_url"):
             status, enriched = deal_verify.verify_candidate(deal)
-            if status != "verified":
+            if status not in ("verified", "offer"):
                 log.warning("Post mundu verify fail (%s), skip: %s",
                             status, deal.get("title"))
                 remove_deal(store.state, deal["id"]); store.save(); continue
-            for _k in ("price","image_url","in_stock","verified_price",
-                       "price_verified_exact","mrp","percent_off","discount_text"):
-                if _k in enriched: deal[_k]=enriched[_k]
-            if deal.get("mrp") is not None and deal["mrp"] <= deal["price"]:
-                deal["mrp"] = None; deal["percent_off"] = None; deal["discount_text"] = None
+            # Relaxed recheck may strip an unproven price -> offer post.
+            for k in ("price", "mrp", "image_url", "in_stock",
+                      "offer_only", "stock_unknown"):
+                if k in enriched:
+                    deal[k] = enriched[k]
+            if deal.get("price") is None:
+                deal["mrp"] = None
+            elif deal.get("mrp") is not None and deal["mrp"] <= deal["price"]:
+                deal["mrp"] = None
             deal.pop("message_text", None)
-        problems = validate_exact_deal(deal)
+        problems = validate_postable_deal(deal)
         if problems:
-            log.warning("Exact deal kaadhu, Telegram post skip (%s): %s",
+            log.warning("Postable deal kaadhu, Telegram post skip (%s): %s",
                         "; ".join(problems), deal.get("title"))
             remove_deal(store.state, deal["id"]); store.save(); continue
         try:

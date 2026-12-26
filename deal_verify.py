@@ -4,12 +4,16 @@ Cuelinks /offers entries are coupon objects: usually no product price,
 no product image and NO stock field. Treating "no stock field" as
 "out of stock" filtered 29/29 candidates and starved the queue.
 
-Rule implemented here:
-- stock unknown (field absent) != out of stock
-- a candidate may post ONLY after its destination page itself shows
-  an exact price, a real product image and a buyable/in-stock state
-- if the destination cannot be read or lacks those, the candidate is
-  held as unverified (never posted, never called out-of-stock)
+Relaxed rule (owner, 26 Dec 2026: deals must post daily and earn):
+- stock unknown (field absent) != out of stock; unknown may post,
+  labelled "check price/stock in link"
+- exact INR price from the destination page is used when available
+  ("verified": price + image + in-stock all proven)
+- coupon/offer deals with an affiliate link may post as "offer"
+  with discount text and #ad, but with NO invented/false price:
+  a price is kept only when the destination proves INR; collection
+  pages and unreadable destinations lose any candidate price
+- proven non-INR currency or proven out-of-stock never posts
 
 Extraction is stdlib-only: JSON-LD Product/Offer first, then
 OpenGraph/meta price tags. No invented figures.
@@ -25,18 +29,14 @@ OUT_WORDS = ("outofstock", "out_of_stock", "out of stock", "sold out",
              "currently unavailable", "notify me")
 
 
-
 def _money(value):
-    if isinstance(value,bool) or value is None: return None
-    if isinstance(value,(int,float)): amount=float(value)
-    else:
-        text=str(value).strip()
-        text=re.sub(r'^(?:\u20b9|Rs\.?|INR)\s*','',text,flags=re.I)
-        text=re.sub(r'\s*(?:/-|\u20b9|Rs\.?|INR)$','',text,flags=re.I)
-        text=text.replace(',','').strip()
-        if not re.fullmatch(r'\d+(?:\.\d{1,2})?',text): return None
-        amount=float(text)
-    return amount if amount>0 and amount==amount and abs(amount)!=float('inf') else None
+    if value is None:
+        return None
+    try:
+        amount = float(str(value).replace(",", "").replace("₹", "").strip())
+    except (TypeError, ValueError):
+        return None
+    return amount if 0 < amount < 10_000_000 else None
 
 
 def _walk_jsonld(node, found):
@@ -55,104 +55,162 @@ def _walk_jsonld(node, found):
             _walk_jsonld(item, found)
 
 
-
 def parse_destination(html):
-    result={"price":None,"mrp":None,"image_url":None,"in_stock":None,
-            "currency":None,"is_collection":False,"single_product":False,
-            "price_ambiguous":False}
-    found=[]
-    for block in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>',html or '',re.S|re.I):
-        try: _walk_jsonld(json.loads(block),found)
-        except Exception: continue
-    prices=set();currencies=set();stocks=set()
-    for node,offer in found:
-        if isinstance(offer,dict):
-            if offer.get('lowPrice') is not None or offer.get('highPrice') is not None:
-                result['price_ambiguous']=True
-            spec=offer.get('priceSpecification')
-            values=[offer.get('price'),spec.get('price') if isinstance(spec,dict) else None]
-            for value in values:
-                amount=_money(value)
-                if amount is not None: prices.add(round(amount,2))
-            cur=str(offer.get('priceCurrency') or '').strip().upper()
-            if cur: currencies.add(cur)
-            avail=str(offer.get('availability') or '').lower()
-            if any(w in avail for w in OUT_WORDS): stocks.add(False)
-            elif 'instock' in avail.replace(' ',''): stocks.add(True)
-        image=node.get('image') if isinstance(node,dict) else None
-        if isinstance(image,list): image=image[0] if image else None
-        if isinstance(image,dict): image=image.get('url')
-        if image and not result['image_url']: result['image_url']=str(image)
-    result['single_product']=bool(found)
-    meta={}
-    for tag in re.findall(r'<meta[^>]+>',html or '',re.I):
-        key=re.search(r'(?:property|name)=["\']([^"\']+)',tag,re.I)
-        content=re.search(r'content=["\']([^"\']*)',tag,re.I)
-        if key and content: meta[key.group(1).lower()]=content.group(1).strip()
-    meta_price=_money(meta.get('product:price:amount') or meta.get('og:price:amount'))
-    if meta_price is not None: prices.add(round(meta_price,2))
-    meta_cur=(meta.get('product:price:currency') or meta.get('og:price:currency') or '').strip().upper()
-    if meta_cur: currencies.add(meta_cur)
-    if not result['image_url']: result['image_url']=meta.get('og:image') or None
-    if meta.get('og:type','').lower()=='product': result['single_product']=True
-    if len(prices)==1 and not result['price_ambiguous']: result['price']=next(iter(prices))
-    elif len(prices)>1: result['price_ambiguous']=True
-    if len(currencies)==1: result['currency']=next(iter(currencies))
-    elif len(currencies)>1: result['price_ambiguous']=True;result['price']=None
-    if len(stocks)==1: result['in_stock']=next(iter(stocks))
-    result['is_collection']=bool(re.search(r'"@type"\s*:\s*"(?:ItemList|CollectionPage)"',html or '',re.I))
+    """Return dict(price, mrp, image_url, in_stock) from page HTML.
+
+    in_stock is True / False / None(unknown). price None = no exact
+    price proven on the page.
+    """
+    result = {"price": None, "mrp": None, "image_url": "", "in_stock": None, "currency": None, "is_collection": False, "single_product": False}
+    for block in re.findall(
+            r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+            html, re.S | re.I):
+        try:
+            data = json.loads(block.strip())
+        except (ValueError, TypeError):
+            continue
+        pairs = []
+        _walk_jsonld(data, pairs)
+        for product, offer in pairs:
+            if str(product.get("@type", "")).lower() == "product":
+                result["single_product"] = True
+            cur = str(offer.get("priceCurrency") or "").upper()
+            if cur:
+                result["currency"] = cur
+            price = _money(offer.get("price") or offer.get("lowPrice"))
+            if price and result["price"] is None:
+                result["price"] = price
+            availability = str(offer.get("availability") or "").lower()
+            if any(w in availability for w in OUT_WORDS):
+                result["in_stock"] = False
+            elif any(w in availability for w in IN_STOCK_WORDS):
+                result["in_stock"] = True
+            image = product.get("image")
+            if isinstance(image, list):
+                image = image[0] if image else ""
+            if isinstance(image, dict):
+                image = image.get("url") or ""
+            if image and not result["image_url"]:
+                result["image_url"] = str(image)
+    cm = re.search(r'<meta[^>]+(?:property|name)=["\'](?:product:price:currency|og:price:currency)["\'][^>]+content=["\']([A-Za-z]{3})["\']', html, re.I)
+    if cm:
+        result["currency"] = cm.group(1).upper()
+    if result["currency"] is None:
+        if "$" in html or re.search(r'\bUSD\b', html):
+            result["currency"] = "USD"
+        elif "₹" in html or re.search(r'\bINR\b', html) or re.search(r'\bRs\.?\s*[0-9]', html):
+            result["currency"] = "INR"
+    if re.search(r'og:type["\'][^>]+content=["\']product\.group', html, re.I):
+        result["is_collection"] = True
+    if result["price"] is None:
+        m = re.search(
+            r'<meta[^>]+(?:property|name)=["\'](?:product:price:amount|'
+            r'og:price:amount)["\'][^>]+content=["\']([0-9.,]+)["\']',
+            html, re.I)
+        if m:
+            result["price"] = _money(m.group(1))
+    if not result["image_url"]:
+        m = re.search(
+            r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+            html, re.I)
+        if m:
+            result["image_url"] = m.group(1)
+    if result["in_stock"] is None:
+        lowered = html.lower()
+        if any(w in lowered for w in OUT_WORDS):
+            result["in_stock"] = False
+        elif "add to cart" in lowered or "buy now" in lowered:
+            result["in_stock"] = True
     return result
 
 
+def _has_offer(candidate):
+    return bool(str(candidate.get("discount_text") or "").strip()
+                or candidate.get("percent_off"))
 
-def verify_candidate(candidate,opener=None,timeout=15):
-    url=candidate.get('destination_url') or candidate.get('url') or ''
-    if not url.startswith('http'): return 'unverified',candidate
+
+def _offer_candidate(candidate, page=None):
+    """Offer-only copy: never carry an unproven price/MRP."""
+    enriched = dict(candidate)
+    enriched["price"] = None
+    enriched["mrp"] = None
+    enriched["offer_only"] = True
+    if page:
+        if page.get("image_url"):
+            enriched["image_url"] = page["image_url"]
+        enriched["in_stock"] = page.get("in_stock")
+    enriched["stock_unknown"] = enriched.get("in_stock") is not True
+    return enriched
+
+
+def verify_candidate(candidate, opener=None, timeout=8):
+    """Verify one candidate against its destination page.
+
+    Returns (status, enriched_candidate):
+    - 'verified': destination proves INR exact price + image + in-stock
+    - 'offer': postable relaxed deal. Either an INR price is proven but
+      stock/image is unknown (price kept, stock_unknown labelled), or a
+      coupon/offer with discount info and NO price claim.
+    - 'out_of_stock': destination proves sold out; never posts
+    - 'unverified': proven non-INR currency, or nothing postable
+      (no proven price and no discount/offer info); never posts
+    """
+    url = candidate.get("destination_url") or candidate.get("url") or ""
+    if not url.startswith("http"):
+        return "unverified", candidate
     try:
-        request=urllib.request.Request(url,headers=UA)
-        open_fn=opener.open if opener else urllib.request.urlopen
-        with open_fn(request,timeout=timeout) as response:
-            html=response.read(2_000_000).decode('utf-8','ignore')
-    except Exception: return 'unverified',candidate
-    page=parse_destination(html)
-    if re.search(r'/(collections?|category|categories|search)(/|\?|$)',url,re.I) and not page['single_product']:
-        page['is_collection']=True
-    if page['is_collection'] or page['currency']!='INR' or not page['price'] or page.get('price_ambiguous'):
-        return 'unverified',candidate
-    if page['in_stock'] is False: return 'out_of_stock',candidate
-    if page['in_stock'] is not True: return 'unverified',candidate
-    claimed=_money(candidate.get('price'))
-    enriched=dict(candidate)
-    enriched['verified_price']=page['price']
-    if claimed is not None and round(claimed,2)!=round(page['price'],2):
-        enriched['price_verified_exact']=False
-        return 'price_mismatch',enriched
-    enriched['price']=page['price']
-    enriched['offer_only']=False
-    enriched['price_verified_exact']=True
-    enriched['in_stock']=True
-    enriched['image_url']=page['image_url'] or candidate.get('image_url')
-    mrp=_money(enriched.get('mrp'))
-    if mrp is None or mrp<=page['price']:
-        enriched['mrp']=None;enriched['percent_off']=None;enriched['discount_text']=None
-    if claimed is None:
-        enriched['percent_off']=None;enriched['discount_text']=None
-    if enriched['image_url']: return 'verified',enriched
-    return 'unverified',enriched
+        request = urllib.request.Request(url, headers=UA)
+        open_fn = opener.open if opener else urllib.request.urlopen
+        with open_fn(request, timeout=timeout) as response:
+            html = response.read(2_000_000).decode("utf-8", "ignore")
+    except Exception:
+        # Unreadable destination: candidate price currency is unproven,
+        # so strip it; a coupon/offer may still post with affiliate link.
+        if _has_offer(candidate):
+            return "offer", _offer_candidate(candidate)
+        return "unverified", candidate
+    page = parse_destination(html)
+    if re.search(r'/(collections?|category|categories|search)(/|\?|$)', url, re.I) and not page["single_product"]:
+        page["is_collection"] = True
+    if page["currency"] not in (None, "INR"):
+        return "unverified", candidate  # wrong currency: never post
+    if page["in_stock"] is False:
+        return "out_of_stock", candidate
+    if page["is_collection"]:
+        # Collection has no single buyable price: offer-only, no price.
+        if _has_offer(candidate):
+            return "offer", _offer_candidate(candidate, page)
+        return "unverified", candidate
+    enriched = dict(candidate)
+    if page["image_url"]:
+        enriched["image_url"] = page["image_url"]
+    enriched["in_stock"] = page["in_stock"]
+    enriched["stock_unknown"] = page["in_stock"] is not True
+    if page["price"] and page["currency"] == "INR":
+        enriched["price"] = page["price"]
+        enriched["offer_only"] = False
+        if enriched.get("image_url") and page["in_stock"] is True:
+            enriched["stock_unknown"] = False
+            return "verified", enriched
+        return "offer", enriched  # exact price, stock/image unknown
+    # No proven INR price: drop any candidate price (currency unproven).
+    if _has_offer(candidate):
+        return "offer", _offer_candidate(candidate, page)
+    return "unverified", candidate
 
 
 def walk_pool(candidates, quota, opener=None):
-    """Walk the WHOLE pool until quota verified or pool exhausted.
+    """Walk the WHOLE pool until quota postable or pool exhausted.
 
     Returns (verified_list, counts) with stage counts for logging.
     """
     verified, counts = [], {"seen": len(candidates), "verified": 0,
-                            "out_of_stock": 0, "unverified": 0}
+                            "offer": 0, "out_of_stock": 0, "unverified": 0}
     for candidate in candidates:
         if len(verified) >= quota:
             break
         status, enriched = verify_candidate(candidate, opener=opener)
-        counts[status] = counts.get(status, 0) + 1
-        if status == "verified":
+        counts[status] += 1
+        if status in ("verified", "offer"):
             verified.append(enriched)
     return verified, counts
