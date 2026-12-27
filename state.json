@@ -1,35 +1,6 @@
 {
   "paused": false,
-  "queue": [
-    {
-      "title": "Limited Time Offer: Snag 21% Off on Iyal Traditional Jhumkas!",
-      "price": null,
-      "mrp": null,
-      "url": "https://clnk.in/Fbmk",
-      "image_url": "https://cdn.eternz.com/banner/ff54c9f2-43a5-4d98-9fd7-8bb6d4f3041f.png",
-      "in_stock": null,
-      "offer_only": true,
-      "note": "Eternz deal — Take advantage of a 21% discount on beautiful Iyal Traditional Jhumkas.Starting price of Rs. 2719 makes it a steal!Enjoy the benefit of express delivery.Claim your savings and shop now!",
-      "source": "cuelinks",
-      "merchant": "Eternz",
-      "expires_at": "2026-12-31T00:00:00+05:30",
-      "category": "Fashion",
-      "destination_url": "https://www.eternz.com/collections/iyal-traditional-collection",
-      "dest_quality": "generic",
-      "percent_off": 21,
-      "discount_text": "21% OFF",
-      "stock_unknown": true,
-      "rating": null,
-      "review_count": 0,
-      "popularity": 0,
-      "deal_score": 43.0,
-      "fetched_at": "2026-12-27T11:11:33.464439+05:30",
-      "id": 27,
-      "created_at": "2026-12-27T11:11:33.464439+05:30",
-      "scheduled_for": "2026-12-27T12:00:00+05:30",
-      "message_text": "🚨 <b>LOOT DEAL ALERT</b> 🚨\n\n🔥 <b>Limited Time Offer: Snag 21% Off on Iyal Traditional Jhumkas!</b> 🔥\n✨ Daily use ki super useful deal!\n\n🎁 <b>Offer: 21% OFF</b>\n✅ <b>Exact price link lo chudandi — offer chudandi!</b>\n⚠️ <b>Stock/price link lo check cheyandi</b>\n🛒 Eternz lo available\n\n👉 <b>OFFER CHUDANDI:</b> https://clnk.in/Fbmk\n\n⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!\n👥 Friends ki share cheyandi, vallu kuda save chestharu!\n#JKDealsTelugu #LootDeal #ad\n\n<i>Note: Ee link affiliate link undochu. Meeru konnapudu naaku chinna commission ravochu, meeku extra cost undadu.</i>"
-    }
-  ],
+  "queue": [],
   "posted_urls": [
     "https://clnk.in/Fbmi",
     "https://clnk.in/FblA",
@@ -48,7 +19,8 @@
     "https://clnk.in/FblG",
     "https://clnk.in/FhF7",
     "https://clnk.in/FhF6",
-    "https://clnk.in/FblY"
+    "https://clnk.in/FblY",
+    "https://clnk.in/Fbmk"
   ],
   "next_id": 28,
   "posted_deals": [
@@ -493,6 +465,34 @@
       "created_at": "2026-12-27T11:11:33.464439+05:30",
       "scheduled_for": "2026-12-27T11:12:27.371683+05:30",
       "telegram_posted_at": "2026-12-27T11:12:27.371683+05:30"
+    },
+    {
+      "title": "Limited Time Offer: Snag 21% Off on Iyal Traditional Jhumkas!",
+      "price": null,
+      "mrp": null,
+      "url": "https://clnk.in/Fbmk",
+      "image_url": "https://cdn.eternz.com/banner/ff54c9f2-43a5-4d98-9fd7-8bb6d4f3041f.png",
+      "in_stock": null,
+      "offer_only": true,
+      "note": "Eternz deal — Take advantage of a 21% discount on beautiful Iyal Traditional Jhumkas.Starting price of Rs. 2719 makes it a steal!Enjoy the benefit of express delivery.Claim your savings and shop now!",
+      "source": "cuelinks",
+      "merchant": "Eternz",
+      "expires_at": "2026-12-31T00:00:00+05:30",
+      "category": "Fashion",
+      "destination_url": "https://www.eternz.com/collections/iyal-traditional-collection",
+      "dest_quality": "generic",
+      "percent_off": 21,
+      "discount_text": "21% OFF",
+      "stock_unknown": true,
+      "rating": null,
+      "review_count": 0,
+      "popularity": 0,
+      "deal_score": 43.0,
+      "fetched_at": "2026-12-27T11:11:33.464439+05:30",
+      "id": 27,
+      "created_at": "2026-12-27T11:11:33.464439+05:30",
+      "scheduled_for": "2026-12-27T12:12:14.376628+05:30",
+      "telegram_posted_at": "2026-12-27T12:12:14.376628+05:30"
     }
   ],
   "last_support_promo_at": "2026-12-26T22:57:57.727776+05:30",
@@ -516,7 +516,8 @@
       "22",
       "23",
       "24",
-      "26"
+      "26",
+      "27"
     ],
     "posted": {
       "19": {
@@ -550,6 +551,11 @@
         "stock verify avvaledu / in-stock kaadhu"
       ],
       "26": [
+        "exact price ledhu",
+        "offer-only deal (exact price ledhu)",
+        "stock verify avvaledu / in-stock kaadhu"
+      ],
+      "27": [
         "exact price ledhu",
         "offer-only deal (exact price ledhu)",
         "stock verify avvaledu / in-stock kaadhu"
