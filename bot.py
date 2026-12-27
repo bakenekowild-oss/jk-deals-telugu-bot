@@ -1212,6 +1212,32 @@ def is_shopping_relevant(deal):
     return not non_shopping_match(deal)
 
 
+_GENERIC_DEST_RE = re.compile(
+    r"/(collections?|category|categories|search|brands?|region|shop|"
+    r"home|index)(/|\?|$)", re.I)
+
+
+def destination_quality(deal):
+    """'product' / 'generic' / 'homepage' for the affiliate destination.
+
+    Cuelinks coupon offers often land on a merchant homepage, brand
+    page or collection (Uniqlo home, Nykaa brand page) — user ki
+    product kanipinchadhu, generic website open avuthundi. Homepage
+    destinations never queue; generic pages rank below product pages.
+    """
+    url = str(deal.get("destination_url") or "")
+    if not url.startswith("http"):
+        return "generic"
+    path = urllib.parse.urlparse(url).path.rstrip("/")
+    segments = [s for s in path.split("/") if s]
+    # / , /in , /in/en  -> homepage (locale segments only)
+    if len(segments) <= 2 and all(len(s) <= 3 for s in segments):
+        return "homepage"
+    if _GENERIC_DEST_RE.search(path):
+        return "generic"
+    return "product" if len(segments) >= 2 else "generic"
+
+
 def shopping_score(deal):
     """Higher = more clearly shopping (merchant > category > title)."""
     merchant = _relevance_text(deal, ("merchant", "url", "destination_url"))
@@ -1320,6 +1346,13 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
             report["not_shopping"] += 1
             report["filtered"] += 1
             continue
+        if destination_quality(cand) == "homepage":
+            # Link click chesthe merchant homepage matrame open
+            # avuthundi, product/deal kanipinchadhu — queue cheyyamu.
+            report["generic_destination"] = \
+                report.get("generic_destination", 0) + 1
+            report["filtered"] += 1
+            continue
         expiry = parse_expiry(cand.get("expires_at"))
         if expiry and expiry <= now:
             report["expired"] += 1
@@ -1362,9 +1395,11 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
             report["filtered"] += 1
             continue
         if offer_only:
-            # Relaxed: coupon/offer queues after priced deals (tier 3),
-            # post lo exact price claim undadhu, #ad untundi.
-            tier = 3
+            # Relaxed: coupon/offer queues after priced deals, post lo
+            # exact price claim undadhu, #ad untundi. Product-page
+            # destination (tier 2) generic collection/brand page
+            # (tier 3) kante mundu — link product ke vellali.
+            tier = 2 if destination_quality(cand) == "product" else 3
         elif max_price_inr and price > max_price_inr:
             # Only when an operator explicitly configures a cap.
             report["over_price"] += 1
@@ -1386,6 +1421,7 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
         deal["expires_at"] = cand.get("expires_at")
         deal["category"] = cand.get("category") or ""
         deal["destination_url"] = cand.get("destination_url") or ""
+        deal["dest_quality"] = destination_quality(cand)
         deal["percent_off"] = int(cand.get("percent_off") or 0)
         deal["discount_text"] = cand.get("discount_text") or ""
         deal["offer_only"] = offer_only
@@ -1413,7 +1449,9 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
 
     eligible = list(tiers[1])
     # Offer-only deals fill remaining slots (exact price ledu ani post
-    # lo clear ga untundi); priced deals ki first preference.
+    # lo clear ga untundi); priced deals ki first preference, tarvatha
+    # product-page offers, chivara generic collection/brand offers.
+    eligible.extend(tiers[2])
     eligible.extend(tiers[3])
 
     # Category diversity: best deal of each category first (instruments,
@@ -1424,6 +1462,10 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
     diverse = []
     for group in (priced, offers):
         ranked = rank_candidates(group)
+        if group is offers:
+            # Product-page destination offers generic collection/brand
+            # offers kante mundu (link product ke vellali).
+            ranked.sort(key=lambda d: d.get("dest_quality") != "product")
         seen_categories = set()
         for deal in ranked:
             cat = (deal.get("category") or "").lower()
@@ -2250,27 +2292,72 @@ def maybe_post_support_promo(api, config, store, now, deals_posted_this_run=0):
     return True
 
 
+def record_dropped_deal(state, deal, reason, now):
+    """Dropped deal silent ga povaddu: state lo reason tho record."""
+    dropped = state.setdefault("dropped_deals", [])
+    dropped.append({
+        "id": deal.get("id"), "title": deal.get("title"),
+        "url": deal.get("url"), "reason": reason,
+        "dropped_at": now.isoformat(),
+    })
+    state["dropped_deals"] = dropped[-50:]
+    log.error("Deal DROP ayyindi (%s): #%s %s",
+              reason, deal.get("id"), deal.get("title"))
+
+
+def _promote_reserve(store, candidates, tried, now):
+    """Due deal drop ayithe earliest future queued deal ni ee slot ki
+    promote cheyyi (reserve swap), lekapothe slot empty ga pothundi."""
+    queue = sorted(store.state.get("queue", []),
+                   key=lambda d: d.get("scheduled_for") or "9999")
+    for nxt in queue:
+        if nxt["id"] not in tried and nxt not in candidates:
+            nxt["scheduled_for"] = now.isoformat()
+            candidates.append(nxt)
+            store.save()
+            log.info("Reserve deal #%s ee slot ki promote ayyindi: %s",
+                     nxt["id"], nxt.get("title"))
+            return nxt
+    log.error("Reserve deal ledu — ee slot lo post avvaledu, "
+              "queue empty. Fetch stage counts chudandi.")
+    return None
+
+
 def post_due_deals(api, config, store, now=None):
-    """Post all due deals. Returns list of posted deal ids."""
+    """Post all due deals. Returns list of posted deal ids.
+
+    Due deal recheck fail ayithe ade slot ki next queued reserve deal
+    promote avuthundi (slot waste avvadhu); drop ayina deal reason tho
+    state.dropped_deals lo record avuthundi, silent ga podu.
+    """
     now = now or datetime.now(IST)
     expired = prune_expired(store.state, now)
     if expired:
-        log.info("Expire ayina %s deal(s) queue nundi teesesanu (post cheyyaledu).",
-                 len(expired))
+        for deal in expired:
+            record_dropped_deal(store.state, deal, "expired", now)
         store.save()
     # Slot gaps compact + missed slot ki max 1 catch-up (immediate).
     if reschedule_queue(store.state, config.post_times, now):
         store.save()
     posted = []
-    for deal in select_due(store.state, now):
+    candidates = list(select_due(store.state, now))
+    target = len(candidates)
+    tried = set()
+    while candidates and len(posted) < target:
+        deal = candidates.pop(0)
+        if deal["id"] in tried:
+            continue
+        tried.add(deal["id"])
         # Automated deal ayithe post mundu destination malli verify:
         # price/stock marithe post cheyyamu, next reserve deal ki vellali.
         if deal.get("destination_url"):
             status, enriched = deal_verify.verify_candidate(deal)
             if status not in ("verified", "offer"):
-                log.warning("Post mundu verify fail (%s), skip: %s",
-                            status, deal.get("title"))
-                remove_deal(store.state, deal["id"]); store.save(); continue
+                record_dropped_deal(store.state, deal,
+                                    f"recheck:{status}", now)
+                remove_deal(store.state, deal["id"]); store.save()
+                _promote_reserve(store, candidates, tried, now)
+                continue
             # Relaxed recheck may strip an unproven price -> offer post.
             for k in ("price", "mrp", "image_url", "in_stock",
                       "offer_only", "stock_unknown"):
@@ -2283,9 +2370,11 @@ def post_due_deals(api, config, store, now=None):
             deal.pop("message_text", None)
         problems = validate_postable_deal(deal)
         if problems:
-            log.warning("Postable deal kaadhu, Telegram post skip (%s): %s",
-                        "; ".join(problems), deal.get("title"))
-            remove_deal(store.state, deal["id"]); store.save(); continue
+            record_dropped_deal(store.state, deal,
+                                "not_postable:" + "; ".join(problems), now)
+            remove_deal(store.state, deal["id"]); store.save()
+            _promote_reserve(store, candidates, tried, now)
+            continue
         try:
             post_deal(api, config, deal)
         except TelegramError as exc:

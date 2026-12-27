@@ -1,88 +1,148 @@
-# JK Deals Telugu — YouTube-only deals Shorts patch (2026-12-20)
+# JK Deals v10 — fix all at once (27 Dec 2026)
 
-Prepared only. **Nothing pushed, posted, or uploaded.** Original
-`~/workspace/telegram-shopping-channel` untouched. This folder is a copy
-(excluding `build/`/`__pycache__/`; `state.json` copied unchanged) with the
-patch applied, plus `PATCH.diff` (verified: applies cleanly to the original
-copy and reproduces this folder exactly, excluding these notes).
+Upload these full files (paths preserved):
+- `bot.py` -> repo root (base = current main, identical md5 before edit)
+- `deal_verify.py` -> repo root (same)
+- `tests/test_v10_drop_and_currency.py` -> tests/
+- `.github/workflows/scheduled-post.yml` -> .github/workflows/ (full replacement below in package)
 
-Plan it implements (user, 2026-12-20): deals via GitHub automation;
-YouTube = deals Shorts only; Instagram = normal 3D Reels (deals video must
-NOT require IG secrets); after Dec 24 also 3D on YouTube (separate pipeline,
-not this patch). Check-before-action: never post unchecked/out-of-stock;
-real product pictures only (unchanged); `#ad` stays (unchanged); zero Muse
-quota — GitHub Actions only.
+Edit `video/main.py` in GitHub web editor with the two exact replacements
+below (do NOT upload an old local copy — repo copy has newer exact-price gate).
 
-## Files changed (5 files, +384 / −44)
+## Root causes found
+1. Dropped Havells fridge (#25, 06:00 slot, run #90 06:28 IST): destination
+   havells.com page has `$` 468x (jQuery JS), ₹ 15x, INR 11x, Add to Cart.
+   `parse_destination` treated bare `$` as USD before checking ₹, so recheck
+   returned `unverified`, post-due silently removed the deal, no record,
+   no reserve swap, queue empty.
+2. YouTube Short not coming: recent posted deals 22/23/24 are offer-only
+   (no exact price) so video gate correctly rejects; worse, `run()` only
+   tried `queue[:limit]` (1 deal) and never walked past a rejected head
+   deal, and workflow video step is `continue-on-error: true`, so the
+   failure (incl. future YT token `invalid_grant`) stays green/silent.
+   YT refresh token is Testing-mode, ~7-day expiry from 20 Dec = ~27 Dec:
+   rotation by owner is required (see below), code cannot fix expiry.
+3. Instagram Reel not coming: workflow hardcodes `PLATFORM=youtube` and
+   `IG_USER_ID`/`IG_ACCESS_TOKEN` secrets do not exist. IG Graph API needs
+   a Facebook Page linked to @jkeditalz_ (professional account) + long-lived
+   Page token with instagram_content_publish. Page creation failed
+   19 Dec ("Can't Create Page at this time"). Owner secure step required.
+4. Telegram link opens generic website: Cuelinks coupon destinations are
+   campaign pages — Uniqlo homepage, Nykaa brand page, Traveloka region.
+   No product page exists in that feed for those offers.
 
-| File | Change |
-|---|---|
-| `video/main.py` | `PLATFORM` env (default `youtube`; also `instagram`, `both`, comma list; bad value → exit 2, posts nothing). `real_posters(platform)` requires only the selected platform's secrets and imports only that poster. `process_deal`: `ig_fn`/`yt_fn=None` = platform not selected, skipped; selected platform(s) posted = deal done (`used` + daily count; completing an old record without a new upload doesn't burn today's cap). Both `None` in real mode = rejected. Backward compatible: calling with both fns still posts both. New fresh stock/price gate (below), injectable via `verify_fn`; dry-run skips gate and posting. `--platform` CLI flag added; `bot.py` unchanged (env flows through `video-deals`). |
-| `.github/workflows/scheduled-post.yml` | Video step only: runs when `YT_REFRESH_TOKEN` present (IG no longer required), `PLATFORM: "youtube"` env, IG secrets removed from step env, step renamed "Per-product deals Short, YouTube only (if YT secrets set)". **Cron lines NOT changed** (see warning below). |
-| `tests/test_video.py` | +9 tests: platform parsing/default/bad value, YouTube-only posters need no IG secrets (both still requires them), YouTube-only post counts done + IG never called, no-platform rejected, dry-run skips gate, gate pass (InStock, same price and within 10%), gate reject out-of-stock, gate reject price mismatch, gate reject unverifiable (no `destination_url`, fetch fail, no JSON-LD, no availability). Existing both-platform test updated to mock the gate. |
-| `README.md` | Per-product section rewritten: YouTube-only default, IG = normal 3D Reels, gate behaviour + honest Amazon limit, YT-only secrets. |
-| `.env.example` | `PLATFORM=youtube` added; IG vars marked instagram/both only. |
+## bot.py / deal_verify.py changes (in package)
+- Currency: INR markers win; USD only on real `$<digit>` or word USD.
+- post-due: dropped deals recorded in `state.dropped_deals` with reason;
+  earliest future queued deal promoted into the dropped slot (reserve swap).
+- Destination quality: homepage destinations never queue; product-page
+  offers rank before generic collection/brand offers.
 
-## Fresh stock/price gate (real mode, before video build/upload)
+## video/main.py exact replacement 1 — process_deal signature + used logic
+Replace:
+```python
+def process_deal(deal, state, state_path, dry_run=False, video_fn=make_video,
+                 ig_fn=None, yt_fn=None, verify_fn=None):
+```
+with:
+```python
+def process_deal(deal, state, state_path, dry_run=False, video_fn=make_video,
+                 ig_fn=None, yt_fn=None, verify_fn=None, platforms=()):
+```
+Replace:
+```python
+    if errors:
+        return {"id": key, "status": "partial", "errors": errors,
+                "posted": dict(record)}
+    if key not in v["used"]:
+        v["used"].append(key)
+```
+with:
+```python
+    missing_platforms = [p for p in platforms if p not in record]
+    if errors or missing_platforms:
+        # Token/upload error leda oka platform secrets levu: deal used ga
+        # mark cheyyamu, next run retry avuthundi; error paina surface
+        # avuthundi (silent green vaddu).
+        return {"id": key, "status": "partial",
+                "errors": errors + [f"{p}: secrets levu, post avvaledu"
+                                    for p in missing_platforms],
+                "posted": dict(record)}
+    if key not in v["used"]:
+        v["used"].append(key)
+```
 
-Fetches `destination_url` (urllib, 15s timeout, browser UA, 2 MB cap),
-parses JSON-LD `Product` offers. Upload only if an offer is exactly
-`InStock` **and** its price is within 10% of the deal price. Otherwise
-reject/skip, never upload: missing/non-https `destination_url`, fetch
-failure, no JSON-LD Product offers, availability missing or not `InStock`,
-no price on the InStock offer, or price differing >10%. Gate crash also
-rejects. There is deliberately **no off switch** for the gate.
+## video/main.py exact replacement 2 — run() walk the whole queue
+Replace the block from `    delay = int(os.environ.get("POST_DELAY_SECONDS", "120"))`
+through `    return 1 if bad else 0` with:
+```python
+    delay = int(os.environ.get("POST_DELAY_SECONDS", "120"))
+    results = []
+    posted_count = 0
+    for deal in queue:
+        if posted_count >= limit:
+            break
+        # Permanent ga video-eligible kaani deals (offer-only / exact
+        # price ledu) head lo block cheyyakudadhu: skipped ga mark chesi
+        # next deal ki vellali. Gate/token errors matram surface avvali.
+        permanent = validate_deal(deal, real_mode=not dry_run)
+        if permanent and not dry_run:
+            key = deal_key(deal)
+            v.setdefault("skipped", {})[key] = permanent
+            if key not in v["used"]:
+                v["used"].append(key)
+            save_state(state_path, state)
+            print(f"[{key}] video skip (permanent): {'; '.join(permanent)}")
+            continue
+        print(f"\n=== Product: {deal.get('title')} Rs.{deal.get('price')} ===")
+        r = process_deal(deal, state, state_path, dry_run=dry_run,
+                         ig_fn=ig_fn, yt_fn=yt_fn, verify_fn=verify_fn,
+                         platforms=selected if not dry_run else ())
+        results.append(r)
+        print(f"[{r['id']}] status: {r['status']}",
+              "; ".join(r.get("problems", []) + r.get("errors", [])))
+        if r["status"] in ("posted", "dry-run"):
+            posted_count += 1
+            if not dry_run and posted_count < limit and delay > 0:
+                time.sleep(delay)
+    bad = [r for r in results if r["status"] == "partial"]
+    print(f"\nSummary: {len(results)} product(s) tried, "
+          f"{posted_count} posted, {len(bad)} upload/token problem.")
+    if posted_count == 0 and not bad:
+        print("Video-eligible exact-price deal ledu ee run lo — "
+              "offer-only deals ki video cheyyamu (false price vadhu).")
+    return 1 if bad else 0
+```
+Note: `missing` secrets list from real_posters must also surface: in run(),
+after `ig_fn, yt_fn, missing = real_posters(selected)`, the existing
+all-missing return 2 stays; partial-missing now surfaces via platforms=
+partial above. Good.
 
-## ⚠️ Applying to the live repo — read first
+## Workflow changes (full yml in package)
+- PLATFORM=both, IG_USER_ID/IG_ACCESS_TOKEN env passed.
+- Fetch + video steps keep continue-on-error (Telegram post must not be
+  blocked) but get `id:`; after state commit, an alert step creates ONE
+  GitHub issue (deduped by open-issue search) and fails the job if fetch
+  or video outcome was failure. No more silent green.
+- Video step runs when YT or IG secrets exist.
 
-- **Workflow cron warning:** the local `scheduled-post.yml` this patch was
-  built on is OLDER than the live repo. Live has the +25-min backup cron
-  (commit `5282286`) and 32/57-min crons; this copy has only
-  `30 3,6,9,12,15 * * *`. **Do NOT overwrite the live workflow file with
-  this copy** — apply only the video-step change onto the live file,
-  preserving live cron lines exactly. `PATCH.diff`'s workflow hunk touches
-  only the video step, but check it against live before applying.
-- **Do NOT copy `state.json`** from this folder (it is the old empty local
-  state; live state has the real queue/posted deals).
-- Do not commit `PATCH.diff` / `PATCH-NOTES.md` into the repo.
-- Suggested apply: in a fresh clone of live repo, `git apply` the
-  `video/main.py`, `tests/test_video.py`, `README.md`, `.env.example`
-  hunks (or copy those 4 files after diffing against live), hand-apply the
-  workflow video-step hunk, run `python3 -m unittest discover -s tests`,
-  then commit/push only on the user's go-ahead.
-
-## Remaining user step: YouTube token setup
-
-Deals Shorts stay skipped (honestly, in the workflow log) until GitHub
-Secrets `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` are set for
-the JK Deals Telugu YouTube channel account — confirm the channel name on
-screen during OAuth so the token is not for NJK Worldz / JkEditalz.
-Secrets go in GitHub Secrets / secure card only, never chat. No IG secrets
-needed for deals anymore.
-
-## Honest limits
-
-- **Amazon pages without JSON-LD Product offers will be skipped** — the
-  gate cannot verify them, and unchecked posting is against the
-  check-before-action rule. Same for bot-blocked pages (403/captcha),
-  JS-only pages, and deals with no `destination_url`. Expect some deals
-  to produce a Telegram post but no Short; the workflow log shows why.
-- The gate trusts the page's own JSON-LD; stale/wrong structured data can
-  pass or fail a deal incorrectly. It is a fresh check, not a guarantee.
-- 10% price tolerance means a small price move still posts with the deal
-  price in the video (caption already says prices change, check before
-  buying). Tighten `PRICE_TOLERANCE` in `video/main.py` if unwanted.
-- Not live-tested: no real upload, no real page fetch, workflow not run on
-  GitHub. Tests mock posters and the gate/fetch. First live run should be
-  watched and the Short checked before trusting the schedule.
-- Rollback to old behaviour: `PLATFORM=both` + IG secrets restores
-  Reel+Short posting — except the stock gate, which stays (by design).
-
-## Test results
-
-- Baseline (unmodified copy): 80 tests, OK.
-- Patched copy: **89 tests, OK** (`python3 -m unittest discover -s tests`),
-  0 failures. Video tests alone: 15, OK.
-- CLI smoke: `python3 -m video.main --dry-run` → platform youtube, empty
-  queue, exit 0; `PLATFORM=telegram` → error, exit 2, nothing posted.
-- Workflow YAML parses; cron line byte-identical to the local original.
+## Owner secure steps (cannot be done by code/agent)
+1. YouTube token rotation TODAY: Google Cloud project jk-deals-bot-518206
+   (enamalajk@gmail.com) OAuth consent is Testing -> refresh token expires
+   ~7 days (set 20 Dec, expiry ~27 Dec) and was screenshot-exposed 20 Dec.
+   Re-authorise with client "JK Deals Bot Web 2", update GitHub secrets
+   YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN only in GitHub
+   Settings > Secrets. Never paste values in chat. Long-term: publish
+   consent screen to Production to stop 7-day expiry.
+2. Instagram: create Facebook Page (retry; blocked 19 Dec), link
+   @jkeditalz_ professional account to Page in Accounts Centre, generate
+   long-lived Page access token with instagram_basic +
+   instagram_content_publish + pages_show_list, add GitHub secrets
+   IG_USER_ID (IG professional account id) + IG_ACCESS_TOKEN. Until then
+   IG Reel cannot post by automation; manual post is not automation.
+3. Better product links: Cuelinks coupon feed has no product pages.
+   Product-level source options: (a) Flipkart Affiliate API approval
+   (registration was closed when checked) -> product deals with exact
+   price; (b) owner sends Amazon/Flipkart product URLs, EK Affiliaters
+   converter makes profit links, bot add-deal queues exact product page.
+   Until then homepage links are blocked and product-page offers rank first.

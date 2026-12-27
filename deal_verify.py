@@ -96,10 +96,14 @@ def parse_destination(html):
     if cm:
         result["currency"] = cm.group(1).upper()
     if result["currency"] is None:
-        if "$" in html or re.search(r'\bUSD\b', html):
-            result["currency"] = "USD"
-        elif "₹" in html or re.search(r'\bINR\b', html) or re.search(r'\bRs\.?\s*[0-9]', html):
+        # Bare "$" is JavaScript (jQuery) on almost every Indian page —
+        # it is NOT a USD price. Havells fridge deal (27 Dec 2026) was
+        # dropped as "USD" though the page showed ₹/INR + Add to Cart.
+        # INR markers win; USD needs a real $ amount or the word USD.
+        if "₹" in html or re.search(r'\bINR\b', html) or re.search(r'\bRs\.?\s*[0-9]', html):
             result["currency"] = "INR"
+        elif re.search(r'\$\s*[0-9]', html) or re.search(r'\bUSD\b', html):
+            result["currency"] = "USD"
     if re.search(r'og:type["\'][^>]+content=["\']product\.group', html, re.I):
         result["is_collection"] = True
     if result["price"] is None:
