@@ -1,6 +1,35 @@
 {
   "paused": false,
-  "queue": [],
+  "queue": [
+    {
+      "title": "Limited Time Offer: Snag 21% Off on Iyal Traditional Jhumkas!",
+      "price": null,
+      "mrp": null,
+      "url": "https://clnk.in/Fbmk",
+      "image_url": "https://cdn.eternz.com/banner/ff54c9f2-43a5-4d98-9fd7-8bb6d4f3041f.png",
+      "in_stock": null,
+      "offer_only": true,
+      "note": "Eternz deal — Take advantage of a 21% discount on beautiful Iyal Traditional Jhumkas.Starting price of Rs. 2719 makes it a steal!Enjoy the benefit of express delivery.Claim your savings and shop now!",
+      "source": "cuelinks",
+      "merchant": "Eternz",
+      "expires_at": "2026-12-31T00:00:00+05:30",
+      "category": "Fashion",
+      "destination_url": "https://www.eternz.com/collections/iyal-traditional-collection",
+      "dest_quality": "generic",
+      "percent_off": 21,
+      "discount_text": "21% OFF",
+      "stock_unknown": true,
+      "rating": null,
+      "review_count": 0,
+      "popularity": 0,
+      "deal_score": 43.0,
+      "fetched_at": "2026-12-27T11:11:33.464439+05:30",
+      "id": 27,
+      "created_at": "2026-12-27T11:11:33.464439+05:30",
+      "scheduled_for": "2026-12-27T12:00:00+05:30",
+      "message_text": "🚨 <b>LOOT DEAL ALERT</b> 🚨\n\n🔥 <b>Limited Time Offer: Snag 21% Off on Iyal Traditional Jhumkas!</b> 🔥\n✨ Daily use ki super useful deal!\n\n🎁 <b>Offer: 21% OFF</b>\n✅ <b>Exact price link lo chudandi — offer chudandi!</b>\n⚠️ <b>Stock/price link lo check cheyandi</b>\n🛒 Eternz lo available\n\n👉 <b>OFFER CHUDANDI:</b> https://clnk.in/Fbmk\n\n⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!\n👥 Friends ki share cheyandi, vallu kuda save chestharu!\n#JKDealsTelugu #LootDeal #ad\n\n<i>Note: Ee link affiliate link undochu. Meeru konnapudu naaku chinna commission ravochu, meeku extra cost undadu.</i>"
+    }
+  ],
   "posted_urls": [
     "https://clnk.in/Fbmi",
     "https://clnk.in/FblA",
@@ -18,9 +47,10 @@
     "https://clnk.in/Fc3r",
     "https://clnk.in/FblG",
     "https://clnk.in/FhF7",
-    "https://clnk.in/FhF6"
+    "https://clnk.in/FhF6",
+    "https://clnk.in/FblY"
   ],
-  "next_id": 26,
+  "next_id": 28,
   "posted_deals": [
     {
       "title": "boAt Bassheads 104 Wired Earphones",
@@ -435,6 +465,34 @@
       "created_at": "2026-12-26T22:56:59.389804+05:30",
       "scheduled_for": "2026-12-27T03:50:31.344314+05:30",
       "telegram_posted_at": "2026-12-27T03:50:31.344314+05:30"
+    },
+    {
+      "title": "Exclusive 35% Discount on MediBuddy's Comprehensive Health Check-Up!",
+      "price": null,
+      "mrp": null,
+      "url": "https://clnk.in/FblY",
+      "image_url": "",
+      "in_stock": null,
+      "offer_only": true,
+      "note": "MediBuddy deal — Take advantage of a 35% discount on our 360 Health Check-up package.Reserve your spot now for only Rs. 2199.Includes a whopping 81 lab tests.Great for all ages – ensuring health for everyone.",
+      "source": "cuelinks",
+      "merchant": "MediBuddy",
+      "expires_at": "2026-12-31T00:00:00+05:30",
+      "category": "Health & Beauty",
+      "destination_url": "https://www.medibuddy.in/labs/packages/medibuddy-360-health-24550988?skipVisitTypeCheck=1",
+      "dest_quality": "product",
+      "percent_off": 35,
+      "discount_text": "35% OFF",
+      "stock_unknown": true,
+      "rating": null,
+      "review_count": 0,
+      "popularity": 0,
+      "deal_score": 71.0,
+      "fetched_at": "2026-12-27T11:11:33.464439+05:30",
+      "id": 26,
+      "created_at": "2026-12-27T11:11:33.464439+05:30",
+      "scheduled_for": "2026-12-27T11:12:27.371683+05:30",
+      "telegram_posted_at": "2026-12-27T11:12:27.371683+05:30"
     }
   ],
   "last_support_promo_at": "2026-12-26T22:57:57.727776+05:30",
@@ -454,7 +512,11 @@
       "14",
       "19",
       "20",
-      "21"
+      "21",
+      "22",
+      "23",
+      "24",
+      "26"
     ],
     "posted": {
       "19": {
@@ -468,8 +530,30 @@
       }
     },
     "daily": {
-      "date": "2026-12-26",
-      "count": 1
+      "date": "2026-12-27",
+      "count": 0
+    },
+    "skipped": {
+      "22": [
+        "exact price ledhu",
+        "offer-only deal (exact price ledhu)",
+        "stock verify avvaledu / in-stock kaadhu"
+      ],
+      "23": [
+        "exact price ledhu",
+        "offer-only deal (exact price ledhu)",
+        "stock verify avvaledu / in-stock kaadhu"
+      ],
+      "24": [
+        "exact price ledhu",
+        "offer-only deal (exact price ledhu)",
+        "stock verify avvaledu / in-stock kaadhu"
+      ],
+      "26": [
+        "exact price ledhu",
+        "offer-only deal (exact price ledhu)",
+        "stock verify avvaledu / in-stock kaadhu"
+      ]
     }
   }
 }
