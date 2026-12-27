@@ -1,27 +1,9 @@
 name: Scheduled deal posts
 
-# HONEST LIMIT: GitHub Actions runs on a schedule, it does NOT stay online.
-# So this workflow can only post queued deals (post-due mode). It cannot
-# auto-approve join requests instantly and cannot answer owner commands.
-# For auto-approve + commands, run `python3 bot.py poll` on a 24/7 host
-# or in Termux (see README). Use ONE mode for the queue, not both.
-#
-# Cron times are UTC. 00:00/03:00/06:00/09:00/12:00/15:00/18:00/21:00 IST =
-# 18:30/21:30/00:30/03:32/06:32/09:32/12:32/15:32 UTC. GitHub may start runs a few
-# minutes late; post-due posts anything whose time has passed.
-# State: queue lives in state.json in this repo. Add deals with
-# `python3 bot.py add-deal ...` locally and commit state.json, or edit
-# state.json in GitHub. After posting, this workflow commits the updated
-# state.json back, so a deal is never posted twice.
-#
-# Automatic search: if Cuelinks / Flipkart Affiliate / affiliate-feed
-# secrets are set (CUELINKS_API_KEY + optional GROQ_API_KEY for trendy
-# Telugu messages; both free),
-# each run first fetches deals (fetch-deals) into the queue, then posts due
-# deals. Without those secrets the fetch step is skipped honestly — the bot
-# cannot search shopping sites without the owner's affiliate credentials.
-# Everything here is free: GitHub Actions free minutes + free affiliate
-# programs. No paid hosting/API is required.
+# Cron UTC. IST slots 00/03/06/09/12/15/18/21 + 27-min backups.
+# Fetch/video failures must NOT block the Telegram post, but they must
+# NOT stay silent-green either: outcomes are checked after the state
+# commit, one deduped alert issue is created, and the job fails red.
 
 on:
   schedule:
@@ -32,7 +14,7 @@ on:
     - cron: "32 15 * * *"
     - cron: "30 18 * * *" # 00:00 IST
     - cron: "30 21 * * *" # 03:00 IST
-    - cron: "30 0 * * *" # 06:00 IST
+    - cron: "30 0 * * *"  # 06:00 IST
     - cron: "57 0,3,6,9,12,15,18,21 * * *"
   workflow_dispatch:
 
@@ -53,6 +35,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Fetch deals from affiliate sources (if configured)
+        id: fetch
         continue-on-error: true
         env:
           FLIPKART_AFFILIATE_ID: ${{ secrets.FLIPKART_AFFILIATE_ID }}
@@ -65,14 +48,14 @@ jobs:
           CUELINKS_KEYWORDS: ${{ vars.CUELINKS_KEYWORDS }}
           CUELINKS_CHANNEL_ID: ${{ vars.CUELINKS_CHANNEL_ID }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          MAX_PRICE_INR: "0"  # no cap: best deals at any price
+          MAX_PRICE_INR: "0"
           FETCH_MAX_QUEUE: "5"
           POST_TIMES_IST: "00:00,03:00,06:00,09:00,12:00,15:00,18:00,21:00"
         run: |
           if [ -n "$CUELINKS_API_KEY" ] || [ -n "$FLIPKART_AFFILIATE_TOKEN" ] || [ -n "$DEAL_FEED_URLS" ]; then
             python3 bot.py fetch-deals
           else
-            echo "Affiliate search secrets ledu — fetch skip chestunnanu. Queue lo unna deals matrame post avuthayi."
+            echo "Affiliate search secrets ledu — fetch skip."
           fi
       - name: Purge non-shopping queued deals
         run: python3 bot.py purge-queue
@@ -82,34 +65,25 @@ jobs:
           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
           POST_TIMES_IST: "00:00,03:00,06:00,09:00,12:00,15:00,18:00,21:00"
         run: python3 bot.py post-due
-      # Prathi posted product ki separate deals Short, YouTube matrame
-      # (PLATFORM=youtube). Instagram normal 3D Reels kosam separate -
-      # deals video ki IG secrets avasaram ledhu. YT secrets unte matrame
-      # run avuthundi; lekapothe honest ga skip. Upload mundu fresh
-      # stock/price gate verify avvakapothe video post avvadhu.
-      - name: Per-product deals Short, YouTube only (if YT secrets set)
+      - name: Per-product deals video, YouTube Short + Instagram Reel
+        id: video
         continue-on-error: true
         env:
-          PLATFORM: "youtube"
+          PLATFORM: "both"
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
         run: |
-          if [ -n "$YT_REFRESH_TOKEN" ]; then
+          if [ -n "$YT_REFRESH_TOKEN" ] || [ -n "$IG_ACCESS_TOKEN" ]; then
             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
             pip install -q -r requirements.txt
             python3 bot.py video-deals --limit 1
           else
-            echo "YT secrets levu - deals Short skip chestunnanu."
+            echo "YT/IG secrets levu - deals video skip."
+            exit 1
           fi
-      - name: Alert issue on failure (silent green runs vaddu)
-        if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh issue create --title "JK Deals automation run failed $(date -u +%F)" \
-            --body "Workflow run ${{ github.run_id }} failed. Logs chudandi: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
-            || echo "Issue create avvaledu"
       - name: Commit updated state
         run: |
           if git diff --quiet -- state.json; then
@@ -121,3 +95,19 @@ jobs:
             git commit -m "Update deal queue state after scheduled post"
             git push
           fi
+      - name: Alert + fail on fetch/video failure (silent green vaddu)
+        if: steps.fetch.outcome == 'failure' || steps.video.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Fetch outcome: ${{ steps.fetch.outcome }}"
+          echo "Video outcome: ${{ steps.video.outcome }}"
+          existing=$(gh issue list --state open --search "JK Deals automation failure in:title" --json number --jq 'length')
+          if [ "$existing" = "0" ]; then
+            gh issue create --title "JK Deals automation failure $(date -u +%F)" \
+              --body "Fetch=${{ steps.fetch.outcome }} Video=${{ steps.video.outcome }}. Logs: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} — YT token expiry / IG secrets / fetch error check cheyandi." \
+              || echo "Issue create avvaledu"
+          else
+            echo "Alert issue already open, duplicate create cheyyaledu."
+          fi
+          exit 1
