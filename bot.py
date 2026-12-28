@@ -1400,11 +1400,9 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
             # destination (tier 2) generic collection/brand page
             # (tier 3) kante mundu — link product ke vellali.
             tier = 2 if destination_quality(cand) == "product" else 3
-        elif max_price_inr and price > max_price_inr:
-            # Only when an operator explicitly configures a cap.
-            report["over_price"] += 1
-            report["filtered"] += 1
-            continue
+        # No price cap ever (owner rule 26 Dec: best deals any price).
+        # MAX_PRICE_INR env inka ekkadaina 499 unna kuda ignore chestham;
+        # 28 Dec runs lo over_price=7 valla queue starve ayyindi.
         else:
             tier = 1
         try:
