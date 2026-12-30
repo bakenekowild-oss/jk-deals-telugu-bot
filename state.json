@@ -22,7 +22,7 @@
     "https://clnk.in/FblY",
     "https://clnk.in/Fbmk"
   ],
-  "next_id": 28,
+  "next_id": 30,
   "posted_deals": [
     {
       "title": "boAt Bassheads 104 Wired Earphones",
@@ -561,5 +561,21 @@
         "stock verify avvaledu / in-stock kaadhu"
       ]
     }
-  }
+  },
+  "dropped_deals": [
+    {
+      "id": 28,
+      "title": "Incredible Discounts on Irons and Garment Steamers - Up to 65% Off!",
+      "url": "https://clnk.in/FblD",
+      "reason": "recheck:out_of_stock",
+      "dropped_at": "2026-12-30T05:29:31.842967+05:30"
+    },
+    {
+      "id": 29,
+      "title": "Exclusive Offer: Enjoy Up to 52% Off on Newly Launched Havells RefriPlus DC Refrigerators!",
+      "url": "https://clnk.in/FblN",
+      "reason": "recheck:out_of_stock",
+      "dropped_at": "2026-12-30T05:29:31.842967+05:30"
+    }
+  ]
 }
