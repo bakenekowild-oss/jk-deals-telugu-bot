@@ -1,6 +1,119 @@
 {
   "paused": false,
-  "queue": [],
+  "queue": [
+    {
+      "title": "Kindlife's Mega Holiday Sale: Up to 70% Off on Your Skincare Favorites!",
+      "price": 1434.0,
+      "mrp": null,
+      "url": "https://clnk.in/FB3r",
+      "image_url": "https://kindlife.in/images/ui_icon/kindlifeLogo.jpg",
+      "in_stock": true,
+      "offer_only": false,
+      "note": "Kindlife deal — Dive into fantastic discounts on Korean beauty essentials.Perfect for everyone—newbies and loyal fans alike!Prices begin at Rs. 195.Act fast to secure your deals!",
+      "source": "cuelinks",
+      "merchant": "Kindlife",
+      "expires_at": "2027-01-06T00:00:00+05:30",
+      "category": "Health & Beauty",
+      "destination_url": "https://www.kindlife.in/clearance-holiday-sale/",
+      "dest_quality": "generic",
+      "percent_off": 70,
+      "discount_text": "Up to 70% OFF",
+      "stock_unknown": false,
+      "rating": null,
+      "review_count": 0,
+      "popularity": 0,
+      "deal_score": 142.0,
+      "fetched_at": "2027-01-01T01:38:13.144466+05:30",
+      "id": 31,
+      "created_at": "2027-01-01T01:38:13.144466+05:30",
+      "scheduled_for": "2027-01-01T03:00:00+05:30",
+      "message_text": "🚨 <b>LOOT DEAL ALERT</b> 🚨\n\n🔥 <b>Kindlife&#x27;s Mega Holiday Sale: Up to 70% Off on Your Skincare Favorites!</b> 🔥\n✨ Daily use ki super useful deal!\n\n✅ <b>Ivvala Price: ₹1,434 matrame!</b> (70% OFF)\n🛒 Kindlife lo available\n🕐 Price check time: 01 Jan 2027, 01:38 AM IST\n\n👉 <b>BUY NOW:</b> https://clnk.in/FB3r\n\n⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!\n👥 Friends ki share cheyandi, vallu kuda save chestharu!\n#JKDealsTelugu #LootDeal #ad\n\n<i>Note: Ee link affiliate link undochu. Meeru konnapudu naaku chinna commission ravochu, meeku extra cost undadu.</i>"
+    },
+    {
+      "title": "Avail 60% OFF on Stylish Men's Denim Shirts",
+      "price": 2599.0,
+      "mrp": null,
+      "url": "https://clnk.in/FB3C",
+      "image_url": "https://theformalclub.in/cdn/shop/files/Indigo-1.jpg?v=1792044312&width=1920",
+      "in_stock": true,
+      "offer_only": false,
+      "note": "The Formal Club deal — Take advantage of a flat 60% OFF on premium denim shirts. Available now for just Rs. 2599. Versatile enough for all occasions! Shop now before it's too late!",
+      "source": "cuelinks",
+      "merchant": "The Formal Club",
+      "expires_at": "2027-01-31T00:00:00+05:30",
+      "category": "Health & Beauty, Services",
+      "destination_url": "https://theformalclub.in/products/the-legend-denim-mens-shirt-in-indigo",
+      "dest_quality": "product",
+      "percent_off": 60,
+      "discount_text": "60% OFF",
+      "stock_unknown": false,
+      "rating": null,
+      "review_count": 0,
+      "popularity": 0,
+      "deal_score": 121.0,
+      "fetched_at": "2027-01-01T01:38:13.144466+05:30",
+      "id": 32,
+      "created_at": "2027-01-01T01:38:13.144466+05:30",
+      "scheduled_for": "2027-01-01T06:00:00+05:30",
+      "message_text": "🚨 <b>LOOT DEAL ALERT</b> 🚨\n\n🔥 <b>Avail 60% OFF on Stylish Men&#x27;s Denim Shirts</b> 🔥\n✨ The Formal Club deal — Take advantage of a flat 60% OFF on premium denim shirts. Available now for just Rs 2599. Versatile enough for all occasions! Shop now before it&#x27;s too late!\n\n✅ <b>Ivvala Price: ₹2,599 matrame!</b> (60% OFF)\n🛒 The Formal Club lo available\n🕐 Price check time: 01 Jan 2027, 01:38 AM IST\n\n👉 <b>BUY NOW:</b> https://clnk.in/FB3C\n\n⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!\n👥 Friends ki share cheyandi, vallu kuda save chestharu!\n#JKDealsTelugu #LootDeal #ad\n\n<i>Note: Ee link affiliate link undochu. Meeru konnapudu naaku chinna commission ravochu, meeku extra cost undadu.</i>"
+    },
+    {
+      "title": "Flat 55% Off on the Gorgeous TEAL by Chumbak Jungle Burst Wrist Watch!",
+      "price": 1299.0,
+      "mrp": null,
+      "url": "https://clnk.in/FB3E",
+      "image_url": "https://www.chumbak.com/cdn/shop/files/awards-17.jpg?v=1798619900&width=1024",
+      "in_stock": true,
+      "offer_only": false,
+      "note": "Get 55% off on the TEAL by Chumbak Jungle Burst Wrist Watch today.Buy it for just Rs. 1168!Free delivery is included with your purchase.Seize the moment – shop now!",
+      "source": "cuelinks",
+      "merchant": "Chumbak",
+      "expires_at": "2027-01-31T00:00:00+05:30",
+      "category": "Flowers & Gifts, Services",
+      "destination_url": "https://www.chumbak.com/products/jungle-burst-wrist-watch-with-printed-strap?pr_prod_strat=e5_desc&pr_rec_id=27e926b4e&pr_rec_pid=7209149235378&pr_ref_pid=15511487905970&pr_request_id=3c3a44b2-ab4d-4244-9da1-e13d4eb227e4-1796897085&pr_seq=uniform",
+      "dest_quality": "product",
+      "percent_off": 55,
+      "discount_text": "55% OFF",
+      "stock_unknown": false,
+      "rating": null,
+      "review_count": 0,
+      "popularity": 0,
+      "deal_score": 111.0,
+      "fetched_at": "2027-01-01T01:38:13.144466+05:30",
+      "id": 33,
+      "created_at": "2027-01-01T01:38:13.144466+05:30",
+      "scheduled_for": "2027-01-01T09:00:00+05:30",
+      "message_text": "🚨 <b>LOOT DEAL ALERT</b> 🚨\n\n🔥 <b>Flat 55% Off on the Gorgeous TEAL by Chumbak Jungle Burst Wrist Watch!</b> 🔥\n✨ Daily use ki super useful deal!\n\n✅ <b>Ivvala Price: ₹1,299 matrame!</b> (55% OFF)\n🛒 Chumbak lo available\n🕐 Price check time: 01 Jan 2027, 01:38 AM IST\n\n👉 <b>BUY NOW:</b> https://clnk.in/FB3E\n\n⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!\n👥 Friends ki share cheyandi, vallu kuda save chestharu!\n#JKDealsTelugu #LootDeal #ad\n\n<i>Note: Ee link affiliate link undochu. Meeru konnapudu naaku chinna commission ravochu, meeku extra cost undadu.</i>"
+    },
+    {
+      "title": "Foam Mattresses Now Up to 45% Off!",
+      "price": 5536.0,
+      "mrp": null,
+      "url": "https://clnk.in/FB3O",
+      "image_url": "https://kurlon.com/cdn/shop/files/Pi7_image_tool_5_4.jpg?v=1781236340&width=800",
+      "in_stock": true,
+      "offer_only": false,
+      "note": "kurlon deal — Massive savings await you: up to 45% off! Kick things off at only Rs.4571. Time-sensitive offer—don’t delay! Open to all customers—seize the opportunity!",
+      "source": "cuelinks",
+      "merchant": "kurlon",
+      "expires_at": "2027-01-31T00:00:00+05:30",
+      "category": "Sports",
+      "destination_url": "https://kurlon.com/collections/foam-mattress",
+      "dest_quality": "generic",
+      "percent_off": 45,
+      "discount_text": "Up to 45% OFF",
+      "stock_unknown": false,
+      "rating": null,
+      "review_count": 0,
+      "popularity": 0,
+      "deal_score": 91.0,
+      "fetched_at": "2027-01-01T01:38:13.144466+05:30",
+      "id": 34,
+      "created_at": "2027-01-01T01:38:13.144466+05:30",
+      "scheduled_for": "2027-01-01T12:00:00+05:30",
+      "message_text": "🚨 <b>LOOT DEAL ALERT</b> 🚨\n\n🔥 <b>Foam Mattresses Now Up to 45% Off!</b> 🔥\n✨ kurlon deal — Massive savings await you: up to 45% off! Time-sensitive offer—don’t delay! Open to all customers—seize the opportunity!\n\n✅ <b>Ivvala Price: ₹5,536 matrame!</b> (45% OFF)\n🛒 kurlon lo available\n🕐 Price check time: 01 Jan 2027, 01:38 AM IST\n\n👉 <b>BUY NOW:</b> https://clnk.in/FB3O\n\n⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!\n👥 Friends ki share cheyandi, vallu kuda save chestharu!\n#JKDealsTelugu #LootDeal #ad\n\n<i>Note: Ee link affiliate link undochu. Meeru konnapudu naaku chinna commission ravochu, meeku extra cost undadu.</i>"
+    }
+  ],
   "posted_urls": [
     "https://clnk.in/Fbmi",
     "https://clnk.in/FblA",
@@ -20,9 +133,10 @@
     "https://clnk.in/FhF7",
     "https://clnk.in/FhF6",
     "https://clnk.in/FblY",
-    "https://clnk.in/Fbmk"
+    "https://clnk.in/Fbmk",
+    "https://clnk.in/FB3q"
   ],
-  "next_id": 30,
+  "next_id": 35,
   "posted_deals": [
     {
       "title": "boAt Bassheads 104 Wired Earphones",
@@ -493,9 +607,37 @@
       "created_at": "2026-12-27T11:11:33.464439+05:30",
       "scheduled_for": "2026-12-27T12:12:14.376628+05:30",
       "telegram_posted_at": "2026-12-27T12:12:14.376628+05:30"
+    },
+    {
+      "title": "Fashion Forward: Snag Flat 70% Off Women’s Clothing at Sassafras",
+      "price": 503.0,
+      "mrp": null,
+      "url": "https://clnk.in/FB3q",
+      "image_url": "https://sassafras.in/cdn/shop/files/SFPANT50425-1_614d1020-8629-418e-b222-99ac948a83fc_600x600.jpg?v=1757499123",
+      "in_stock": true,
+      "offer_only": false,
+      "note": "Sassafras deal — No purchase limit—shop freely!Grab unbeatable savings on chic women’s clothing and fashionable accessories.This exclusive offer is open to all!Don’t wait—refresh your wardrobe while stocks last!",
+      "source": "cuelinks",
+      "merchant": "Sassafras",
+      "expires_at": "2027-01-05T00:00:00+05:30",
+      "category": "Fashion",
+      "destination_url": "https://sassafras.in/collections/flat-70-off-sassd-up-sale-1",
+      "dest_quality": "generic",
+      "percent_off": 70,
+      "discount_text": "70% OFF",
+      "stock_unknown": false,
+      "rating": null,
+      "review_count": 0,
+      "popularity": 0,
+      "deal_score": 143.0,
+      "fetched_at": "2027-01-01T01:38:13.144466+05:30",
+      "id": 30,
+      "created_at": "2027-01-01T01:38:13.144466+05:30",
+      "scheduled_for": "2027-01-01T01:38:57.678264+05:30",
+      "telegram_posted_at": "2027-01-01T01:38:57.678264+05:30"
     }
   ],
-  "last_support_promo_at": "2026-12-26T22:57:57.727776+05:30",
+  "last_support_promo_at": "2027-01-01T01:38:57.678264+05:30",
   "video": {
     "used": [
       "11",
@@ -517,7 +659,8 @@
       "23",
       "24",
       "26",
-      "27"
+      "27",
+      "30"
     ],
     "posted": {
       "19": {
@@ -531,7 +674,7 @@
       }
     },
     "daily": {
-      "date": "2026-12-27",
+      "date": "2027-01-01",
       "count": 0
     },
     "skipped": {
@@ -561,21 +704,5 @@
         "stock verify avvaledu / in-stock kaadhu"
       ]
     }
-  },
-  "dropped_deals": [
-    {
-      "id": 28,
-      "title": "Incredible Discounts on Irons and Garment Steamers - Up to 65% Off!",
-      "url": "https://clnk.in/FblD",
-      "reason": "recheck:out_of_stock",
-      "dropped_at": "2026-12-30T05:29:31.842967+05:30"
-    },
-    {
-      "id": 29,
-      "title": "Exclusive Offer: Enjoy Up to 52% Off on Newly Launched Havells RefriPlus DC Refrigerators!",
-      "url": "https://clnk.in/FblN",
-      "reason": "recheck:out_of_stock",
-      "dropped_at": "2026-12-30T05:29:31.842967+05:30"
-    }
-  ]
+  }
 }
