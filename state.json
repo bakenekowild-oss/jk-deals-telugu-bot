@@ -2,34 +2,6 @@
   "paused": false,
   "queue": [
     {
-      "title": "Ride Ready: Get Up to 45% Off on Essential Motorcycle Luggage!",
-      "price": 4399.0,
-      "mrp": null,
-      "url": "https://clnk.in/FB3M",
-      "image_url": "",
-      "in_stock": true,
-      "offer_only": false,
-      "note": "Reisemoto deal — Huge markdowns ahead: enjoy up to 45% off on must-have motorcycle luggage.Open to all—don’t miss out on this amazing offer!Prices beginning at Rs.1899.Claim your savings and prepare for your next journey!",
-      "source": "cuelinks",
-      "merchant": "Reisemoto",
-      "expires_at": "2027-01-31T00:00:00+05:30",
-      "category": "Fashion",
-      "destination_url": "https://www.reisemoto.com/collections/pack-ride-sale-2",
-      "dest_quality": "generic",
-      "percent_off": 45,
-      "discount_text": "Up to 45% OFF",
-      "stock_unknown": false,
-      "rating": null,
-      "review_count": 0,
-      "popularity": 0,
-      "deal_score": 92.0,
-      "fetched_at": "2027-01-01T13:13:37.897834+05:30",
-      "id": 38,
-      "created_at": "2027-01-01T13:13:37.897834+05:30",
-      "scheduled_for": "2027-01-02T03:00:00+05:30",
-      "message_text": "🚨 <b>LOOT DEAL ALERT</b> 🚨\n\n🔥 <b>Ride Ready: Get Up to 45% Off on Essential Motorcycle Luggage!</b> 🔥\n✨ Daily use ki super useful deal!\n\n✅ <b>Ivvala Price: ₹4,399 matrame!</b> (45% OFF)\n🛒 Reisemoto lo available\n🕐 Price check time: 01 Jan 2027, 01:13 PM IST\n\n👉 <b>BUY NOW:</b> https://clnk.in/FB3M\n\n⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!\n👥 Friends ki share cheyandi, vallu kuda save chestharu!\n#JKDealsTelugu #LootDeal #ad\n\n<i>Note: Ee link affiliate link undochu. Meeru konnapudu naaku chinna commission ravochu, meeku extra cost undadu.</i>"
-    },
-    {
       "title": "Winter Savings Alert: Get Up to 65% Off on Stylish Winter Clothing!",
       "price": null,
       "mrp": null,
@@ -112,6 +84,34 @@
       "created_at": "2027-01-01T23:18:22.913631+05:30",
       "scheduled_for": "2027-01-02T12:00:00+05:30",
       "message_text": "🚨 <b>LOOT DEAL ALERT</b> 🚨\n\n🔥 <b>Save 50% Today on Swift Health Checkup with MediBuddy</b> 🔥\n✨ Daily use ki super useful deal!\n\n🎁 <b>Offer: 50% OFF</b>\n✅ <b>Exact price link lo chudandi — offer chudandi!</b>\n⚠️ <b>Stock/price link lo check cheyandi</b>\n🛒 MediBuddy lo available\n\n👉 <b>OFFER CHUDANDI:</b> https://clnk.in/FB3J\n\n⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!\n👥 Friends ki share cheyandi, vallu kuda save chestharu!\n#JKDealsTelugu #LootDeal #ad\n\n<i>Note: Ee link affiliate link undochu. Meeru konnapudu naaku chinna commission ravochu, meeku extra cost undadu.</i>"
+    },
+    {
+      "title": "Huge Savings Await! Join the Hamara Mall End Of Season Sale – Up to 70% Off!",
+      "price": null,
+      "mrp": null,
+      "url": "https://clnk.in/FB3t",
+      "image_url": "https://ns-static-cdn.nstore.in/mall4all/logo/Logo+For+Hamara+Mall.png",
+      "in_stock": null,
+      "offer_only": true,
+      "note": "Hamara Mall deal — Find incredible offers on electronics, beauty products, and moreThis sale is open to all shoppers!Prices begin from Rs. 39Rush to capture these fantastic deals!",
+      "source": "cuelinks",
+      "merchant": "Hamara Mall",
+      "expires_at": "2027-01-05T00:00:00+05:30",
+      "category": "Others",
+      "destination_url": "https://hamaramall.com/collections/fs/fclp2",
+      "dest_quality": "generic",
+      "percent_off": 70,
+      "discount_text": "Up to 70% OFF",
+      "stock_unknown": true,
+      "rating": null,
+      "review_count": 0,
+      "popularity": 0,
+      "deal_score": 140.0,
+      "fetched_at": "2027-01-02T03:17:23.806405+05:30",
+      "id": 42,
+      "created_at": "2027-01-02T03:17:23.806405+05:30",
+      "scheduled_for": "2027-01-02T15:00:00+05:30",
+      "message_text": "🚨 <b>LOOT DEAL ALERT</b> 🚨\n\n🔥 <b>Huge Savings Await! Join the Hamara Mall End Of Season Sale – Up to 70% Off!</b> 🔥\n✨ Daily use ki super useful deal!\n\n🎁 <b>Offer: Up to 70% OFF</b>\n✅ <b>Exact price link lo chudandi — offer chudandi!</b>\n⚠️ <b>Stock/price link lo check cheyandi</b>\n🛒 Hamara Mall lo available\n\n👉 <b>OFFER CHUDANDI:</b> https://clnk.in/FB3t\n\n⏰ Price/stock change avuthayi — buy chese mundu check cheyandi!\n👥 Friends ki share cheyandi, vallu kuda save chestharu!\n#JKDealsTelugu #LootDeal #ad\n\n<i>Note: Ee link affiliate link undochu. Meeru konnapudu naaku chinna commission ravochu, meeku extra cost undadu.</i>"
     }
   ],
   "posted_urls": [
@@ -141,9 +141,10 @@
     "https://clnk.in/FB3O",
     "https://clnk.in/FB3G",
     "https://clnk.in/FB3I",
-    "https://clnk.in/FB3R"
+    "https://clnk.in/FB3R",
+    "https://clnk.in/FB3M"
   ],
-  "next_id": 42,
+  "next_id": 43,
   "posted_deals": [
     {
       "title": "boAt Bassheads 104 Wired Earphones",
@@ -838,6 +839,34 @@
       "created_at": "2027-01-01T13:00:05.032003+05:30",
       "scheduled_for": "2027-01-02T01:51:26.048115+05:30",
       "telegram_posted_at": "2027-01-02T01:51:26.048115+05:30"
+    },
+    {
+      "title": "Ride Ready: Get Up to 45% Off on Essential Motorcycle Luggage!",
+      "price": 4399.0,
+      "mrp": null,
+      "url": "https://clnk.in/FB3M",
+      "image_url": "",
+      "in_stock": true,
+      "offer_only": false,
+      "note": "Reisemoto deal — Huge markdowns ahead: enjoy up to 45% off on must-have motorcycle luggage.Open to all—don’t miss out on this amazing offer!Prices beginning at Rs.1899.Claim your savings and prepare for your next journey!",
+      "source": "cuelinks",
+      "merchant": "Reisemoto",
+      "expires_at": "2027-01-31T00:00:00+05:30",
+      "category": "Fashion",
+      "destination_url": "https://www.reisemoto.com/collections/pack-ride-sale-2",
+      "dest_quality": "generic",
+      "percent_off": 45,
+      "discount_text": "Up to 45% OFF",
+      "stock_unknown": false,
+      "rating": null,
+      "review_count": 0,
+      "popularity": 0,
+      "deal_score": 92.0,
+      "fetched_at": "2027-01-01T13:13:37.897834+05:30",
+      "id": 38,
+      "created_at": "2027-01-01T13:13:37.897834+05:30",
+      "scheduled_for": "2027-01-02T03:18:09.185793+05:30",
+      "telegram_posted_at": "2027-01-02T03:18:09.185793+05:30"
     }
   ],
   "last_support_promo_at": "2027-01-01T01:38:57.678264+05:30",
@@ -867,7 +896,8 @@
       "31",
       "32",
       "34",
-      "35"
+      "35",
+      "38"
     ],
     "posted": {
       "19": {
