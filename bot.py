@@ -1394,7 +1394,14 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
                 report["out_of_stock"] += 1
                 report["filtered"] += 1
                 continue
-            if status not in ("verified", "offer"):
+            # Owner 2027-01-02: price at search time is the post price;
+            # destination recheck stripping it (Flipkart bot-block) must
+            # not kill an allowed specific-product deal. Later price
+            # change is not our responsibility (message says so).
+            if status in ("offer", "unverified") and cand.get("price") and allowed_merchant(cand) and destination_quality(cand) == "product":
+                cand = dict(cand, offer_only=False, stock_unknown=True)
+                status = "offer"
+            elif status not in ("verified", "offer"):
                 report["unverified"] += 1
                 report["filtered"] += 1
                 continue
@@ -2401,12 +2408,24 @@ def post_due_deals(api, config, store, now=None):
         # price/stock marithe post cheyyamu, next reserve deal ki vellali.
         if deal.get("destination_url"):
             status, enriched = deal_verify.verify_candidate(deal)
-            if status != "verified":
+            if status == "out_of_stock":
                 record_dropped_deal(store.state, deal,
                                     f"recheck:{status}", now)
                 remove_deal(store.state, deal["id"]); store.save()
                 _promote_reserve(store, candidates, tried, now)
                 continue
+            if status != "verified":
+                # Price at search time stands (owner rule); recheck
+                # offer/unverified (site bot-block) does not drop a
+                # priced allowed specific-product deal.
+                if not (deal.get("price") and allowed_merchant(deal)
+                        and destination_quality(deal) == "product"):
+                    record_dropped_deal(store.state, deal,
+                                        f"recheck:{status}", now)
+                    remove_deal(store.state, deal["id"]); store.save()
+                    _promote_reserve(store, candidates, tried, now)
+                    continue
+                enriched = dict(deal)
             # Relaxed recheck may strip an unproven price -> offer post.
             for k in ("price", "mrp", "image_url", "in_stock",
                       "offer_only", "stock_unknown"):
