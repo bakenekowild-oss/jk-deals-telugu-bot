@@ -398,7 +398,7 @@ def format_deal(deal, disclosure=DEFAULT_DISCLOSURE):
             if as_of.tzinfo is None:
                 as_of = as_of.replace(tzinfo=IST)
             lines.append(
-                f"🕐 Price check time: {as_of.astimezone(IST):%d %b %Y, %I:%M %p} IST"
+                f"🕐 Price at this time ({as_of.astimezone(IST):%d %b %Y, %I:%M %p} IST) — tarvatha price maarochu, maa responsibility kaadhu"
             )
         except ValueError:
             pass
@@ -1138,6 +1138,18 @@ def _candidate_discount(cand):
 # gadgets, tools, music, home, fashion, mobile accessories...). Software/
 # hosting/subscription/VPN/course/finance offers shopping kaadhu — Cuelinks
 # lo Picwish subscription, DreamHost lanti offers vachayi, avi block.
+# Owner rule 2027-01-02: ONLY these trusted sites, specific product only.
+ALLOWED_MERCHANTS = ("flipkart", "amazon", "meesho", "myntra", "ajio")
+ALLOWED_HOSTS = ("flipkart.com", "amazon.in", "amazon.com", "meesho.com",
+                 "myntra.com", "ajio.com")
+
+def allowed_merchant(deal):
+    merchant = str(deal.get("merchant") or "").lower()
+    if any(m in merchant for m in ALLOWED_MERCHANTS):
+        return True
+    dest = str(deal.get("destination_url") or deal.get("url") or "").lower()
+    return any(h in dest for h in ALLOWED_HOSTS)
+
 NON_SHOPPING_KEYWORDS = (
     # software / online services
     "software", "saas", "antivirus", "vpn", "photo editor",
@@ -1259,7 +1271,7 @@ def purge_queue(state, dry_run=False, post_times=None, now=None):
     Purge tarvatha migilina deals earliest slots ki compact ga
     reschedule avuthayi (slot gaps undavu); dry-run lo mutation ledu.
     """
-    removed = [d for d in state.get("queue", []) if non_shopping_match(d)]
+    removed = [d for d in state.get("queue", []) if non_shopping_match(d) or not allowed_merchant(d) or not d.get("price") or destination_quality(d) != "product"]
     if not dry_run:
         if removed:
             state["queue"] = [d for d in state.get("queue", [])
@@ -1341,6 +1353,14 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
         report["rescheduled"] = reschedule_queue(state, post_times, now)
     tiers = {1: [], 2: [], 3: []}
     for cand in candidates:
+        if not allowed_merchant(cand):
+            report["filtered"] += 1
+            report["not_allowed_merchant"] = report.get("not_allowed_merchant", 0) + 1
+            continue
+        if destination_quality(cand) != "product":
+            report["filtered"] += 1
+            report["generic_destination"] = report.get("generic_destination", 0) + 1
+            continue
         if non_shopping_match(cand):
             # Shopping niche kaadhu (software/hosting/subscription...).
             report["not_shopping"] += 1
@@ -1395,11 +1415,11 @@ def process_candidates(state, candidates, post_times, now, max_price_inr=0.0,
             report["filtered"] += 1
             continue
         if offer_only:
-            # Relaxed: coupon/offer queues after priced deals, post lo
-            # exact price claim undadhu, #ad untundi. Product-page
-            # destination (tier 2) generic collection/brand page
-            # (tier 3) kante mundu — link product ke vellali.
-            tier = 2 if destination_quality(cand) == "product" else 3
+            # Owner rule 2027-01-02: specific product + exact price at
+            # search time matrame. Offer/website deals queue avvavu.
+            report["no_price"] += 1
+            report["filtered"] += 1
+            continue
         # No price cap ever (owner rule 26 Dec: best deals any price).
         # MAX_PRICE_INR env inka ekkadaina 499 unna kuda ignore chestham;
         # 28 Dec runs lo over_price=7 valla queue starve ayyindi.
@@ -2221,9 +2241,12 @@ def validate_postable_deal(deal):
     if price is not None and (not isinstance(price, (int, float))
                               or isinstance(price, bool) or price <= 0):
         problems.append("price tappu")
-    if price is None and not (str(deal.get("discount_text") or "").strip()
-                              or deal.get("percent_off")):
-        problems.append("exact price ledu, offer/discount kuda ledhu")
+    if price is None:
+        problems.append("exact price ledu (specific product deal kaadhu)")
+    if not allowed_merchant(deal):
+        problems.append("allowed site kaadhu (Flipkart/Amazon/Meesho/Myntra/Ajio matrame)")
+    if deal.get("destination_url") and destination_quality(deal) != "product":
+        problems.append("specific product page kaadhu")
     if deal.get("in_stock") is False:
         problems.append("out of stock")
     if not str(deal.get("url") or "").startswith("https://"):
@@ -2250,10 +2273,23 @@ def post_deal(api, config, deal):
             text = format_deal({k: v for k, v in deal.items()
                                 if k != "message_text"}, config.disclosure)
             break
-    if deal.get("image_url") and len(text) <= 1024:
-        api.send_photo(config.channel_id, deal["image_url"], text, buy_keyboard(deal))
-    else:
-        api.send_message(config.channel_id, text, buy_keyboard(deal))
+    image_url = str(deal.get("image_url") or "")
+    # Favicon/.ico/.svg "image" Telegram sendPhoto reject chestundi; alaanti
+    # deal queue head lo nilichipoyi tarvatha deals anni block chestundi
+    # (2027-01-02 deal #40 Pantaloons favicon.ico). Photo kaani image ayithe
+    # direct ga text post; photo fail ayina kuda ade validated text tho
+    # fallback — affiliate link + #ad rendu untayi, plain link kaadhu.
+    photo_ok = image_url and not re.search(
+        r"(favicon|\.ico|\.svg)(\?|$)", image_url, re.I)
+    if photo_ok and len(text) <= 1024:
+        try:
+            api.send_photo(config.channel_id, image_url, text,
+                           buy_keyboard(deal))
+            return
+        except TelegramError as exc:
+            log.warning("sendPhoto fail (%s) — text fallback post chestunnanu",
+                        exc)
+    api.send_message(config.channel_id, text, buy_keyboard(deal))
 
 
 SUPPORT_PROMO_INTERVAL_DAYS = 3
@@ -2350,7 +2386,7 @@ def post_due_deals(api, config, store, now=None):
         # price/stock marithe post cheyyamu, next reserve deal ki vellali.
         if deal.get("destination_url"):
             status, enriched = deal_verify.verify_candidate(deal)
-            if status not in ("verified", "offer"):
+            if status != "verified":
                 record_dropped_deal(store.state, deal,
                                     f"recheck:{status}", now)
                 remove_deal(store.state, deal["id"]); store.save()
@@ -2366,6 +2402,20 @@ def post_due_deals(api, config, store, now=None):
             elif deal.get("mrp") is not None and deal["mrp"] <= deal["price"]:
                 deal["mrp"] = None
             deal.pop("message_text", None)
+        # Plain allowed product link ayithe automation ye Cuelinks tho
+        # affiliate link ga convert chestundi; convert avvakapothe post ledu.
+        if deal.get("destination_url") and deal.get("url") == deal.get("destination_url"):
+            try:
+                converted = cuelinks_convert(config, deal["destination_url"]) if config.cuelinks_configured else None
+            except ValueError:
+                converted = None
+            if not converted:
+                record_dropped_deal(store.state, deal, "affiliate_convert_failed", now)
+                remove_deal(store.state, deal["id"]); store.save()
+                _promote_reserve(store, candidates, tried, now)
+                continue
+            deal["url"] = converted["url"]
+            store.save()
         problems = validate_postable_deal(deal)
         if problems:
             record_dropped_deal(store.state, deal,
@@ -2377,7 +2427,14 @@ def post_due_deals(api, config, store, now=None):
             post_deal(api, config, deal)
         except TelegramError as exc:
             # Keep it queued for the next run; stop so order is preserved.
+            # Silent green vaddu: run_post_due ee error ni exit 1 ga
+            # surface chestundi, workflow alert step red chestundi.
             log.error("Deal %s post avvaledu: %s", deal["id"], exc)
+            store.state["last_post_error"] = {
+                "deal_id": deal["id"], "error": str(exc),
+                "at": now.isoformat(),
+            }
+            store.save()
             break
         remove_deal(store.state, deal["id"])
         store.state["posted_urls"].append(deal["url"])
@@ -2659,8 +2716,13 @@ def run_poll(api, config, store):
 def run_post_due(api, config, store):
     """One-shot mode for GitHub Actions / cron. No auto-approve here."""
     config.require("bot_token", "channel_id")
+    store.state.pop("last_post_error", None)
     posted = post_due_deals(api, config, store)
     log.info("post-due complete: %s deal(s) post ayyayi.", len(posted))
+    if store.state.get("last_post_error"):
+        log.error("Telegram post fail ayyindi: %s",
+                  store.state["last_post_error"])
+        return 1
     return 0
 
 
