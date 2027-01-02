@@ -1,49 +1,6 @@
 {
   "paused": false,
-  "queue": [
-    {
-      "id": 46,
-      "title": "boAt Airdopes 71, 40H Battery, ENx Tech, Low Latency, App Support Bluetooth",
-      "price": 799,
-      "mrp": 3990,
-      "url": "https://www.flipkart.com/boat-airdopes-71-40-h-battery-enx-tech-low-latency-app-support-bluetooth/p/itm9fb36519cd43f?pid=ACCGTQY9NEDG33GH&lid=LSTACCGTQY9NEDG33GHWSRAEI&marketplace=FLIPKART",
-      "destination_url": "https://www.flipkart.com/boat-airdopes-71-40-h-battery-enx-tech-low-latency-app-support-bluetooth/p/itm9fb36519cd43f?pid=ACCGTQY9NEDG33GH&lid=LSTACCGTQY9NEDG33GHWSRAEI&marketplace=FLIPKART",
-      "image_url": "",
-      "note": "Flipkart specific product. Price at this time Rs.799.",
-      "source": "manual",
-      "merchant": "Flipkart",
-      "category": "Electronics",
-      "percent_off": 80,
-      "discount_text": "80% OFF",
-      "offer_only": false,
-      "stock_unknown": true,
-      "in_stock": true,
-      "scheduled_for": "2027-01-02T15:00:00+05:30",
-      "created_at": "2027-01-02T16:10:00+05:30",
-      "fetched_at": "2027-01-02T16:10:00+05:30"
-    },
-    {
-      "id": 47,
-      "title": "Noise Buds Play Truly Wireless Earbuds, 40H Playtime, Quad Mic ENC",
-      "price": 899,
-      "mrp": 2999,
-      "url": "https://www.amazon.in/dp/B0FZ9T5JBR",
-      "destination_url": "https://www.amazon.in/dp/B0FZ9T5JBR",
-      "image_url": "",
-      "note": "Amazon specific product. Price at this time Rs.899.",
-      "source": "manual",
-      "merchant": "Amazon",
-      "category": "Electronics",
-      "percent_off": 70,
-      "discount_text": "70% OFF",
-      "offer_only": false,
-      "stock_unknown": true,
-      "in_stock": true,
-      "scheduled_for": "2027-01-02T18:00:00+05:30",
-      "created_at": "2027-01-02T16:10:00+05:30",
-      "fetched_at": "2027-01-02T16:10:00+05:30"
-    }
-  ],
+  "queue": [],
   "posted_urls": [
     "https://clnk.in/Fbmi",
     "https://clnk.in/FblA",
@@ -913,11 +870,18 @@
   },
   "dropped_deals": [
     {
-      "id": 45,
+      "id": 46,
       "title": "boAt Airdopes 71, 40H Battery, ENx Tech, Low Latency, App Support Bluetooth",
       "url": "https://www.flipkart.com/boat-airdopes-71-40-h-battery-enx-tech-low-latency-app-support-bluetooth/p/itm9fb36519cd43f?pid=ACCGTQY9NEDG33GH&lid=LSTACCGTQY9NEDG33GHWSRAEI&marketplace=FLIPKART",
-      "reason": "recheck:offer",
-      "dropped_at": "2027-01-02T15:32:53.100943+05:30"
+      "reason": "affiliate_convert_failed",
+      "dropped_at": "2027-01-02T16:11:02.138337+05:30"
+    },
+    {
+      "id": 47,
+      "title": "Noise Buds Play Truly Wireless Earbuds, 40H Playtime, Quad Mic ENC",
+      "url": "https://www.amazon.in/dp/B0FZ9T5JBR",
+      "reason": "affiliate_convert_failed",
+      "dropped_at": "2027-01-02T16:11:02.138337+05:30"
     }
   ]
 }
