@@ -1,27 +1,6 @@
 {
   "paused": false,
-  "queue": [
-    {
-      "id": 45,
-      "title": "boAt Airdopes 71, 40H Battery, ENx Tech, Low Latency, App Support Bluetooth",
-      "price": 799,
-      "mrp": 3990,
-      "url": "https://www.flipkart.com/boat-airdopes-71-40-h-battery-enx-tech-low-latency-app-support-bluetooth/p/itm9fb36519cd43f?pid=ACCGTQY9NEDG33GH&lid=LSTACCGTQY9NEDG33GHWSRAEI&marketplace=FLIPKART",
-      "destination_url": "https://www.flipkart.com/boat-airdopes-71-40-h-battery-enx-tech-low-latency-app-support-bluetooth/p/itm9fb36519cd43f?pid=ACCGTQY9NEDG33GH&lid=LSTACCGTQY9NEDG33GHWSRAEI&marketplace=FLIPKART",
-      "image_url": "https://rukminim3.flixcart.com/image/832/832/xif0q/headphone/p/j/l/-original-imahfcwngckaunav.jpeg",
-      "in_stock": true,
-      "offer_only": false,
-      "merchant": "Flipkart",
-      "source": "owner-rule-seed",
-      "note": "40 hours playtime, ENx clear calls, low latency gaming mode",
-      "fetched_at": "2027-01-02T14:36:00+05:30",
-      "price_as_of": "2027-01-02T14:36:00+05:30",
-      "scheduled_for": "2027-01-02T15:00:00+05:30",
-      "percent_off": 80,
-      "discount_text": "80% OFF",
-      "stock_unknown": false
-    }
-  ],
+  "queue": [],
   "posted_urls": [
     "https://clnk.in/Fbmi",
     "https://clnk.in/FblA",
@@ -888,5 +867,14 @@
         "stock verify avvaledu / in-stock kaadhu"
       ]
     }
-  }
+  },
+  "dropped_deals": [
+    {
+      "id": 45,
+      "title": "boAt Airdopes 71, 40H Battery, ENx Tech, Low Latency, App Support Bluetooth",
+      "url": "https://www.flipkart.com/boat-airdopes-71-40-h-battery-enx-tech-low-latency-app-support-bluetooth/p/itm9fb36519cd43f?pid=ACCGTQY9NEDG33GH&lid=LSTACCGTQY9NEDG33GHWSRAEI&marketplace=FLIPKART",
+      "reason": "recheck:offer",
+      "dropped_at": "2027-01-02T15:32:53.100943+05:30"
+    }
+  ]
 }
