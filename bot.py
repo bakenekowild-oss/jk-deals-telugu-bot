@@ -1542,6 +1542,21 @@ def fetch_deals(config, store, opener=None, dry_run=False, now=None, limit=None)
             "Credentials lekunda bot anni shopping sites ni magic ga search "
             "cheyyaledu. Secrets chat lo pampoddu."
         )
+    # Queued plain allowed-product links ni automation ye affiliate
+    # link ga convert chestundi (fetch step lo Cuelinks env untundi).
+    converted_any = False
+    if config.cuelinks_configured and not dry_run:
+        for deal in store.state.get("queue", []):
+            if deal.get("destination_url") and deal.get("url") == deal.get("destination_url") and allowed_merchant(deal):
+                try:
+                    converted = cuelinks_convert(config, deal["destination_url"], opener=opener)
+                except ValueError:
+                    converted = None
+                if converted:
+                    deal["url"] = converted["url"]
+                    converted_any = True
+        if converted_any:
+            store.save()
     candidates, errors, sources = [], [], []
     if config.cuelinks_configured:
         try:
